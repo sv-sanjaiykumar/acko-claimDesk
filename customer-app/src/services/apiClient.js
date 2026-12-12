@@ -12,10 +12,18 @@ const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000
  * @throws {Error} with a readable message when the response is not ok
  */
 export async function request(path, options = {}) {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers ?? {}) },
-    ...options,
-  })
+  let response
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      headers: { 'Content-Type': 'application/json', ...(options.headers ?? {}) },
+      ...options,
+    })
+  } catch {
+    // Network-level failure: server down, wrong port, CORS block.
+    throw new Error(
+      `Backend not reachable at ${API_BASE_URL} — start it with ./venv/bin/uvicorn app.main:app --port 8000`,
+    )
+  }
 
   if (!response.ok) {
     const detail = await response.text().catch(() => '')

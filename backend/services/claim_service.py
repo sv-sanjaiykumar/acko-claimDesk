@@ -26,10 +26,40 @@ from models.estimate_line import EstimateLine
 from repositories.claim_repository import ClaimRepository
 from repositories.policy_garage_repository import PolicyRepository, GarageRepository
 from schemas.claim_schema import ClaimCreate, ClaimUpdate
+from services import sync_service
 
 
 class UnknownReferenceError(Exception):
     """Raised when a policy or garage reference does not exist."""
+
+
+class VersionConflictError(Exception):
+    """Raised when a mutation arrives against a stale claim version (409)."""
+
+
+def _publish(db: Session, claim: Claim) -> None:
+    """Deliver committed outbox events to WebSocket subscribers.
+
+    Called after db.commit(); a failed delivery never invalidates the
+    committed change — rows stay pending and are replayed on reconnect.
+    """
+    try:
+        sync_service.publish_claim_events(db, claim.id)
+    except Exception:
+        pass  # DB change stands; events are retried on next publish/connect
+
+
+def _check_version(claim: Claim, expected_version: int | None) -> None:
+    """Optimistic concurrency: reject writes based on stale data (409)."""
+    if expected_version is not None and expected_version != claim.version:
+        raise VersionConflictError(
+            f"Claim was modified by someone else (expected v{expected_version}, "
+            f"current v{claim.version}). Reload and retry."
+        )
+
+
+def _bump_version(claim: Claim) -> None:
+    claim.version = (claim.version or 1) + 1
 
 
 class RegistrationMismatchError(Exception):
@@ -112,12 +142,51 @@ def create_claim(db: Session, payload: ClaimCreate) -> Claim:
     return claim
 
 
+def add_estimate_lines(db: Session, claim: Claim, lines: list["EstimateLineCreate"]) -> Claim:
+    """Customer action: add repair estimate details AFTER filing.
+
+    Appends estimate lines, recomputes the claim's total repair estimate from
+    all lines, and records a customer-visible audit event. The payable amount
+    stays NULL — that is the Level 2 payout engine's job.
+    """
+    if not lines:
+        raise ValueError("At least one estimate line is required")
+
+    for line in lines:
+        claim.estimate_lines.append(EstimateLine(
+            item=line.item, part_type=line.part_type,
+            quantity=1, unit_price_inr=line.amount_inr, line_total_inr=line.amount_inr,
+        ))
+
+    added_total = sum(line.amount_inr for line in lines)
+    claim.estimated_repair_inr = sum(
+        int(l.line_total_inr) for l in claim.estimate_lines
+    )
+
+    claim.events.append(ClaimEvent(
+        event_type="estimate_updated",
+        description=(f"Repair estimate updated: added {len(lines)} item(s) "
+                     f"totalling ₹{added_total:,}; estimate now ₹{claim.estimated_repair_inr:,}"),
+        visibility=EventVisibility.CUSTOMER,
+    ))
+    _bump_version(claim)
+    sync_service.record_event(db, claim, "CLAIM_UPDATED",
+                              message=f"Repair estimate updated (₹{added_total:,} added)",
+                              audience=sync_service.AUD_ALL)
+    db.commit()
+    db.refresh(claim)
+    _publish(db, claim)
+    return claim
+
+
 def update_claim_status(db: Session, claim: Claim, new_status: ClaimStatus,
-                        note: str | None = None) -> Claim:
+                        note: str | None = None,
+                        expected_version: int | None = None) -> Claim:
     """Ops action: move the claim to a new status. Appends an audit event and
     refreshes status_updated_at (which the Level 2 SLA job will rely on)."""
     if new_status == claim.status:
         return claim
+    _check_version(claim, expected_version)
     previous = claim.status
     claim.status = new_status
     claim.status_updated_at = datetime.now(timezone.utc)
@@ -128,8 +197,14 @@ def update_claim_status(db: Session, claim: Claim, new_status: ClaimStatus,
         description=note,
         visibility=EventVisibility.CUSTOMER,
     ))
+    _bump_version(claim)
+    sync_service.record_event(db, claim, "CLAIM_STATUS_CHANGED",
+                              message=note or f"Status changed to {new_status.value}",
+                              entity_id=new_status.value,
+                              audience=sync_service.AUD_ALL)
     db.commit()
     db.refresh(claim)
+    _publish(db, claim)
     return claim
 
 
@@ -140,8 +215,13 @@ def add_note(db: Session, claim: Claim, note: str, visibility: EventVisibility) 
         description=note,
         visibility=visibility,
     ))
+    sync_service.record_event(db, claim, "CLAIM_ACTIVITY_CREATED",
+                              message=note,
+                              audience=sync_service.AUD_OPS if visibility == EventVisibility.INTERNAL
+                                        else sync_service.AUD_ALL)
     db.commit()
     db.refresh(claim)
+    _publish(db, claim)
     return claim
 
 
@@ -162,21 +242,36 @@ def set_document_verification(db: Session, document_id: int,
     document.verified_at = datetime.now(timezone.utc)
     document.verification_remarks = remarks
 
-    label = document.doc_type.value.replace("_", " ")
+    claim = document.claim
+    label = doc_type_label = document.doc_type.value.replace("_", " ")
     if verification_status == DocumentVerificationStatus.VERIFIED:
         description = f"Document verified: {label}"
+        ws_event = "DOCUMENT_VERIFIED"
     elif verification_status == DocumentVerificationStatus.REJECTED:
         description = f"Document rejected: {label}" + (f" — {remarks}" if remarks else "")
+        ws_event = "DOCUMENT_REJECTED"
+        # Reopening: the customer must resubmit, so flip the requirement back
+        # to missing (the old document record stays in history).
+        for req in claim.document_requirements:
+            if req.doc_type == document.doc_type:
+                req.status = "missing"
     else:
         description = f"Document status updated: {label}"
+        ws_event = "DOCUMENT_VERIFIED"
 
-    document.claim.events.append(ClaimEvent(
+    claim.events.append(ClaimEvent(
         event_type="document_verification",
         description=description,
         visibility=EventVisibility.CUSTOMER,
     ))
+    _bump_version(claim)
+    sync_service.record_event(db, claim, ws_event,
+                              message=description,
+                              entity_id=str(document.id),
+                              audience=sync_service.AUD_ALL)
     db.commit()
     db.refresh(document)
+    _publish(db, claim)
     return document
 
 
@@ -184,10 +279,12 @@ def update_claim(db: Session, claim: Claim, payload: "ClaimUpdate") -> Claim:
     """Apply customer edits to a claim (description, garage, declarations).
 
     Only provided fields change; the status is untouched. An audit event is
-    appended so both apps can see what was edited and when.
+    appended so both apps can see what was edited and when. Pass
+    payload.expected_version to reject stale writes with a 409.
     """
     from repositories.policy_garage_repository import GarageRepository
 
+    _check_version(claim, payload.expected_version)
     changes: list[str] = []
 
     if payload.garage_id is not None and payload.garage_id != claim.garage_code:
@@ -223,8 +320,13 @@ def update_claim(db: Session, claim: Claim, payload: "ClaimUpdate") -> Claim:
             description="Claim edited: " + ", ".join(changes),
             visibility=EventVisibility.CUSTOMER,
         ))
+        _bump_version(claim)
+        sync_service.record_event(db, claim, "CLAIM_UPDATED",
+                                  message="Claim edited: " + ", ".join(changes),
+                                  audience=sync_service.AUD_ALL)
     db.commit()
     db.refresh(claim)
+    _publish(db, claim)
     return claim
 
 
@@ -245,12 +347,18 @@ def add_document(db: Session, claim: Claim, doc_type: DocumentType, file_name: s
     for req in claim.document_requirements:
         if req.doc_type == doc_type and req.status == "missing":
             req.status = "submitted"
+    label = doc_type.value.replace("_", " ")
     claim.events.append(ClaimEvent(
         event_type="document_uploaded",
-        description=f"Document uploaded: {doc_type.value.replace('_', ' ')}",
+        description=f"Document uploaded: {label}",
         visibility=EventVisibility.CUSTOMER,
     ))
+    _bump_version(claim)
+    sync_service.record_event(db, claim, "DOCUMENT_UPLOADED",
+                              message=f"Document uploaded: {label}",
+                              audience=sync_service.AUD_ALL)
     db.commit()
+    _publish(db, claim)
 
 
 def add_photo(db: Session, claim: Claim, file_name: str, file_path: str,
@@ -277,4 +385,45 @@ def add_photo(db: Session, claim: Claim, file_name: str, file_path: str,
         description=f"Photo uploaded: {file_name}",
         visibility=EventVisibility.CUSTOMER,
     ))
+    _bump_version(claim)
+    sync_service.record_event(db, claim, "DOCUMENT_UPLOADED",
+                              message=f"Photo uploaded: {file_name}",
+                              audience=sync_service.AUD_ALL)
     db.commit()
+    _publish(db, claim)
+
+
+def request_document(db: Session, claim: Claim, doc_type: DocumentType,
+                     reason: str) -> ClaimDocumentRequirement:
+    """Ops action: ask the customer for an additional document.
+
+    Creates/opens a requirement (visible in the customer's "we still need"
+    list), records the request reason in the audit trail, and emits an event.
+    """
+    requirement = None
+    for req in claim.document_requirements:
+        if req.doc_type == doc_type:
+            requirement = req
+            break
+
+    if requirement is None:
+        requirement = ClaimDocumentRequirement(
+            doc_type=doc_type, is_required=True, status="missing")
+        claim.document_requirements.append(requirement)
+    elif requirement.status == "submitted":
+        requirement.status = "missing"
+
+    label = doc_type.value.replace("_", " ")
+    claim.events.append(ClaimEvent(
+        event_type="document_requested",
+        description=f"Additional document requested: {label} — {reason}",
+        visibility=EventVisibility.CUSTOMER,
+    ))
+    _bump_version(claim)
+    sync_service.record_event(db, claim, "DOCUMENT_REQUESTED",
+                              message=f"Ops requested: {label} — {reason}",
+                              audience=sync_service.AUD_ALL)
+    db.commit()
+    db.refresh(claim)
+    _publish(db, claim)
+    return requirement

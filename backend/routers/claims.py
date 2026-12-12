@@ -17,12 +17,14 @@ from routers.uploads import DOCUMENT_MIME_TYPES, save_upload
 from schemas.claim_schema import (
     ClaimCreate,
     ClaimCreatedResponse,
+    ClaimEstimateUpdate,
     ClaimListEnvelope,
     ClaimListResponse,
     ClaimNoteCreate,
     ClaimResponse,
     ClaimStatusUpdate,
     ClaimUpdate,
+    DocumentRequestCreate,
 )
 from services import claim_service
 
@@ -97,6 +99,8 @@ def update_claim(
         claim_service.update_claim(db, claim, payload)
     except claim_service.UnknownReferenceError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except claim_service.VersionConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     data = ClaimResponse.model_validate(claim)
     data.missing_documents = [
@@ -113,7 +117,11 @@ def update_claim_status(
 ) -> ClaimResponse:
     """Ops action: move a claim to a new status (audit-noted)."""
     claim = _get_claim_or_404(db, claim_id)
-    claim_service.update_claim_status(db, claim, payload.new_status, payload.note)
+    try:
+        claim_service.update_claim_status(db, claim, payload.new_status, payload.note,
+                                          expected_version=payload.expected_version)
+    except claim_service.VersionConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     data = ClaimResponse.model_validate(claim)
     data.missing_documents = [
@@ -131,6 +139,47 @@ def add_claim_note(
     """Ops action: append a note to the claim's audit trail."""
     claim = _get_claim_or_404(db, claim_id)
     claim_service.add_note(db, claim, payload.note, payload.visibility)
+
+    data = ClaimResponse.model_validate(claim)
+    data.missing_documents = [
+        r.doc_type.value for r in claim.document_requirements if r.status == "missing"
+    ]
+    return data
+
+
+@router.post("/{claim_id}/estimate", response_model=ClaimResponse)
+def add_estimate_lines(
+    claim_id: str,
+    payload: ClaimEstimateUpdate,
+    db: Session = Depends(get_db),
+) -> ClaimResponse:
+    """Customer action: add repair estimate details after filing."""
+    claim = _get_claim_or_404(db, claim_id)
+    try:
+        claim_service.add_estimate_lines(db, claim, payload.estimate)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    data = ClaimResponse.model_validate(claim)
+    data.missing_documents = [
+        r.doc_type.value for r in claim.document_requirements if r.status == "missing"
+    ]
+    return data
+
+
+@router.post("/{claim_id}/document-requests", status_code=201, response_model=ClaimResponse)
+def request_document(
+    claim_id: str,
+    payload: DocumentRequestCreate,
+    db: Session = Depends(get_db),
+) -> ClaimResponse:
+    """Ops action: request an additional document from the customer.
+
+    The requirement appears in the customer's "we still need" list and the
+    customer is notified through the sync channel.
+    """
+    claim = _get_claim_or_404(db, claim_id)
+    claim_service.request_document(db, claim, payload.doc_type, payload.reason)
 
     data = ClaimResponse.model_validate(claim)
     data.missing_documents = [
@@ -185,8 +234,11 @@ async def upload_document(
             status_code=422,
             detail="Damage photos are uploaded through the photo upload endpoint.",
         )
-    required = {d.value for d in required_documents_for(claim.claim_type)}
-    if document_type.value not in required:
+    # Accept docs the playbook requires OR docs ops explicitly requested for
+    # this claim (document requests extend the requirement list).
+    playbook = {d.value for d in required_documents_for(claim.claim_type)}
+    requested = {r.doc_type.value for r in claim.document_requirements}
+    if document_type.value not in playbook | requested:
         raise HTTPException(
             status_code=422,
             detail=f"{document_type.value} is not required for a {claim.claim_type.value} claim.",

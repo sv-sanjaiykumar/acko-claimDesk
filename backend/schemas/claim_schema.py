@@ -10,7 +10,7 @@ from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from constants.enums import ClaimStatus, ClaimType, EventVisibility
+from constants.enums import ClaimStatus, ClaimType, DocumentType, EventVisibility
 from schemas.document_schema import DocumentRequirementResponse, DocumentResponse
 from schemas.estimate_schema import EstimateLineCreate, EstimateLineResponse
 from schemas.event_schema import ClaimEventResponse
@@ -53,10 +53,14 @@ class ClaimCreatedResponse(BaseModel):
 
 
 class ClaimStatusUpdate(BaseModel):
-    """Ops action: move a claim to a new status with an audit note."""
+    """Ops action: move a claim to a new status with an audit note.
+
+    expected_version enables optimistic concurrency (409 on stale writes).
+    """
 
     new_status: ClaimStatus
     note: str | None = Field(default=None, max_length=500)
+    expected_version: int | None = Field(default=None, ge=1)
 
 
 class ClaimNoteCreate(BaseModel):
@@ -66,12 +70,29 @@ class ClaimNoteCreate(BaseModel):
     visibility: EventVisibility = EventVisibility.INTERNAL
 
 
+class ClaimEstimateUpdate(BaseModel):
+    """Customer action: add repair estimate lines after filing (kit shape)."""
+
+    estimate: list[EstimateLineCreate] = Field(min_length=1, max_length=50)
+
+
 class ClaimUpdate(BaseModel):
-    """Editable claim fields (descriptions, declarations, garage)."""
+    """Editable claim fields (descriptions, declarations, garage).
+
+    expected_version enables optimistic concurrency (409 on stale writes).
+    """
 
     description: str | None = Field(default=None, min_length=1)
     garage_id: str | None = Field(default=None, min_length=1, max_length=20)
     declarations: DriverDeclarations | None = None
+    expected_version: int | None = Field(default=None, ge=1)
+
+
+class DocumentRequestCreate(BaseModel):
+    """Ops action: request an additional document from the customer."""
+
+    doc_type: DocumentType
+    reason: str = Field(min_length=3, max_length=500)
 
 
 class ClaimResponse(BaseModel):
@@ -100,6 +121,8 @@ class ClaimResponse(BaseModel):
     missing_documents: list[str] = Field(default_factory=list)
     status_updated_at: datetime
     created_at: datetime
+    # Optimistic concurrency token: clients echo it back on writes.
+    version: int = 1
 
     policy: PolicyResponse
     garage: GarageResponse

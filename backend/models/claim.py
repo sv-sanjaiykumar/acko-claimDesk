@@ -54,6 +54,10 @@ class Claim(Base):
     reminders_sent: Mapped[int] = mapped_column(default=0, nullable=False)
     last_reminder_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    # Optimistic concurrency: bumped on every accepted mutation so two
+    # writers cannot silently overwrite each other.
+    version: Mapped[int] = mapped_column(default=1, nullable=False)
+
     status_updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

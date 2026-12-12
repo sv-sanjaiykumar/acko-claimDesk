@@ -11,6 +11,7 @@ from models.claim_document_requirement import ClaimDocumentRequirement
 from models.claim_event import ClaimEvent
 from models.claim_photo import ClaimPhoto
 from models.estimate_line import EstimateLine
+from models.event_outbox import EventOutbox
 from models.garage import Garage
 from models.notification import Notification
 from models.policy import Policy

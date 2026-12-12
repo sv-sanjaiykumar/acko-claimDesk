@@ -13,7 +13,7 @@ from sqlalchemy import text
 
 from app.config import get_settings
 from app.database import get_db
-from routers import admin, claims, documents, garages, notifications, policies
+from routers import admin, claims, documents, garages, notifications, policies, ws
 from services.seed_service import ensure_seeded
 
 settings = get_settings()
@@ -36,6 +36,7 @@ app.include_router(garages.router)
 app.include_router(claims.router)
 app.include_router(documents.router)
 app.include_router(notifications.router)
+app.include_router(ws.router)
 app.include_router(admin.router)
 
 

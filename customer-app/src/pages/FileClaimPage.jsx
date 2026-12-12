@@ -55,6 +55,9 @@ export default function FileClaimPage() {
         documents_submitted: form.documents,
         estimate: form.estimateLines,
       })
+      // Remember context for dashboard/profile/notifications in this demo.
+      localStorage.setItem('claimdesk:policy_no', form.policy.policy_no)
+      localStorage.setItem('claimdesk:last_claim', response.claim_id)
       setFiled(response)
     } catch (error) {
       setSubmitError(error.message)
@@ -76,7 +79,7 @@ export default function FileClaimPage() {
               <strong>{filed.missing_documents.join(', ').replaceAll('_', ' ')}</strong>
             </p>
           )}
-          <button className="btn btn-primary" onClick={() => navigate(`/track/${filed.claim_id}`)}>
+          <button className="btn btn-primary" onClick={() => navigate(`/claims/${filed.claim_id}`)}>
             Track your claim
           </button>
         </div>

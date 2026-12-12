@@ -1,10 +1,12 @@
 // Step 2 — what happened: claim type, incident date, description, declarations.
 
+import { CarFront, ShieldAlert, CloudRain, AppWindow } from 'lucide-react'
+
 const CLAIM_TYPES = [
-  { value: 'accident', label: 'Accident', icon: '💥', hint: 'Collision or impact damage' },
-  { value: 'theft', label: 'Theft', icon: '🚨', hint: 'Vehicle stolen' },
-  { value: 'flood', label: 'Flood', icon: '🌊', hint: 'Water damage' },
-  { value: 'glass', label: 'Glass', icon: '🪟', hint: 'Broken windscreen or windows' },
+  { value: 'accident', label: 'Accident', icon: CarFront, hint: 'Collision or impact damage' },
+  { value: 'theft', label: 'Theft', icon: ShieldAlert, hint: 'Vehicle stolen' },
+  { value: 'flood', label: 'Flood', icon: CloudRain, hint: 'Water damage' },
+  { value: 'glass', label: 'Glass', icon: AppWindow, hint: 'Broken windscreen or windows' },
 ]
 
 export default function IncidentStep({ form, patchForm, onBack, onNext }) {
@@ -32,7 +34,7 @@ export default function IncidentStep({ form, patchForm, onBack, onNext }) {
               checked={form.claimType === type.value}
               onChange={() => patchForm({ claimType: type.value })}
             />
-            <span className="type-icon" aria-hidden="true">{type.icon}</span>
+            <span className="type-icon" aria-hidden="true"><type.icon size={22} strokeWidth={1.8} /></span>
             <span className="type-label">{type.label}</span>
             <span className="type-hint">{type.hint}</span>
           </label>

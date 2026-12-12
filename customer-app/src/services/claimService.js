@@ -68,6 +68,19 @@ export function updateClaim(claimId, patch) {
 }
 
 /**
+ * Add repair estimate lines AFTER filing (missing details the customer
+ * didn't have yet). Lines use the kit shape {item, part_type, amount_inr}.
+ * @param {string} claimId
+ * @param {Array<{item: string, part_type?: string, amount_inr: number}>} lines
+ * @returns {Promise<object>} updated claim detail
+ */
+export function addEstimateLines(claimId, lines) {
+  return apiClient.post(`/api/claims/${encodeURIComponent(claimId)}/estimate`, {
+    estimate: lines,
+  })
+}
+
+/**
  * Absolute URL for a photo stored by the backend.
  * @param {string} photoUrl - backend-relative path, e.g. "/uploads/claims/CL-0117/x.jpg"
  */

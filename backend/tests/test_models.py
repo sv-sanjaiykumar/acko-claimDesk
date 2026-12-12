@@ -42,6 +42,7 @@ EXPECTED_TABLES = {
     "estimate_lines",
     "claim_events",
     "notifications",
+    "event_outbox",
 }
 
 
