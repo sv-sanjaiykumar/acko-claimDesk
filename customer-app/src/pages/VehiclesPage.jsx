@@ -6,11 +6,13 @@ import { Link } from 'react-router-dom'
 import { Car, ShieldCheck, ShieldAlert, BadgeCheck } from 'lucide-react'
 import { EmptyState, Spinner, ErrorNote } from '../components/ui'
 import { listPolicies } from '../services/policyService'
+import { useDemoIdentity } from '../context/DemoUserContext'
 import { formatDate, formatINR } from '../utils/format'
 
 const POLICY_KEY = 'claimdesk:policy_no'
 
 export default function VehiclesPage() {
+  const { user } = useDemoIdentity()
   const [policies, setPolicies] = useState([])
   const [myPolicy, setMyPolicy] = useState(() => localStorage.getItem(POLICY_KEY))
   const [loading, setLoading] = useState(true)
@@ -18,12 +20,13 @@ export default function VehiclesPage() {
 
   useEffect(() => {
     let cancelled = false
-    listPolicies()
+    // Only the current customer's vehicles.
+    listPolicies({ userId: user?.user_id })
       .then((data) => { if (!cancelled) setPolicies(data.policies) })
       .catch(() => { if (!cancelled) setError('Could not load vehicles. Is the backend running?') })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [])
+  }, [user?.user_id])
 
   function setAsMine(policyNo) {
     localStorage.setItem(POLICY_KEY, policyNo)
@@ -34,7 +37,7 @@ export default function VehiclesPage() {
     <main className="page">
       <h1>My vehicles</h1>
       <p className="hint">
-        Demo dataset — all policies are shown. Pick yours to personalise the dashboard and claims list.
+        Vehicles insured under the current demo identity&rsquo;s policies.
       </p>
 
       <ErrorNote>{error}</ErrorNote>

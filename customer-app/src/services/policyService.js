@@ -13,11 +13,13 @@ export function lookupPolicy(policyNo, regNo) {
 }
 
 /**
- * List policies. (Demo dataset: no customer accounts yet, so this returns all.)
+ * List policies, optionally scoped to one customer account.
+ * @param {{userId?: number}} [filters]
  * @returns {Promise<{policies: object[]}>}
  */
-export function listPolicies() {
-  return apiClient.get('/api/policies').then((data) =>
+export function listPolicies({ userId } = {}) {
+  const query = userId != null ? `?user_id=${encodeURIComponent(userId)}` : ''
+  return apiClient.get(`/api/policies${query}`).then((data) =>
     Array.isArray(data) ? { policies: data } : data,
   )
 }

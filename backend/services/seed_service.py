@@ -8,11 +8,11 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal
-from constants.enums import ClaimStatus, ClaimType, DocumentType, DocumentVerificationStatus
+from constants.enums import ClaimStatus, ClaimType, DocumentType, DocumentVerificationStatus, UserRole
 from constants.playbook import required_documents_for
 from models.claim import Claim
 from models.claim_document import ClaimDocument
@@ -20,6 +20,7 @@ from models.claim_document_requirement import ClaimDocumentRequirement
 from models.estimate_line import EstimateLine
 from models.garage import Garage
 from models.policy import Policy
+from models.user import User
 
 SEED_DIR = Path(__file__).resolve().parent.parent / "seed_data"
 
@@ -47,15 +48,45 @@ def reset_database(db: Session) -> int:
 
 
 def load_seed_data(db: Session) -> int:
-    """Load policies, garages and seed claims from the JSON files."""
-    _load_policies(db)
+    """Load users, policies, garages and seed claims from the JSON files."""
+    users = _load_users(db)
+    _load_policies(db, users)
     _load_garages(db)
     count = _load_claims(db)
     db.flush()
     return count
 
 
-def _load_policies(db: Session) -> None:
+def _demo_email(holder_name: str) -> str:
+    """Deterministic demo email for a policy holder."""
+    slug = "".join(ch for ch in holder_name.lower() if ch.isalpha())
+    return f"{slug}.demo@claimdesk.local"
+
+
+def _load_users(db: Session) -> dict[str, User]:
+    """One customer user per distinct policy holder (no login yet)."""
+    users: dict[str, User] = {}
+    payload = _load_json("policies.json")
+    for p in payload["policies"]:
+        name = p["holder_first_name"]
+        if name in users:
+            continue
+        existing = db.scalar(select(User).where(User.full_name == name))
+        if existing is None:
+            existing = User(
+                full_name=name,
+                email=_demo_email(name),
+                hashed_password="!",  # placeholder — auth phase will replace
+                role=UserRole.CUSTOMER,
+                is_active=True,
+            )
+            db.add(existing)
+        users[name] = existing
+    db.flush()
+    return users
+
+
+def _load_policies(db: Session, users: dict[str, User]) -> None:
     payload = _load_json("policies.json")
     for p in payload["policies"]:
         vehicle = p["vehicle"]
@@ -63,6 +94,7 @@ def _load_policies(db: Session) -> None:
             policy_no=p["policy_no"],
             holder_first_name=p["holder_first_name"],
             city=p.get("city"),
+            user_id=users[p["holder_first_name"]].id,
             reg_no=vehicle["reg_no"],
             make_model=vehicle["make_model"],
             first_registration_date=vehicle.get("first_registration_date"),

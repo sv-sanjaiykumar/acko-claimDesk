@@ -9,12 +9,14 @@ import StatusBadge from '../components/StatusBadge'
 import { EmptyState, Spinner, StatCard, ErrorNote } from '../components/ui'
 import { listClaims } from '../services/claimService'
 import { listPolicies } from '../services/policyService'
+import { useDemoIdentity } from '../context/DemoUserContext'
 import { ACTIVE_STATUSES, CLOSED_STATUSES, formatDate } from '../utils/format'
 
 const POLICY_KEY = 'claimdesk:policy_no'
 
 export default function DashboardPage() {
   const [policyNo, setPolicyNo] = useState(() => localStorage.getItem(POLICY_KEY))
+  const { user } = useDemoIdentity()
   const [claims, setClaims] = useState([])
   const [policy, setPolicy] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -24,8 +26,9 @@ export default function DashboardPage() {
     let cancelled = false
     setLoading(true)
     Promise.all([
-      listClaims(policyNo ? { policyNo } : {}),
-      listPolicies().catch(() => ({ policies: [] })),
+      // This customer's claims; keep the stored-policy drill-down if set.
+      listClaims({ ...(policyNo ? { policyNo } : {}), userId: user?.user_id }),
+      listPolicies({ userId: user?.user_id }).catch(() => ({ policies: [] })),
     ])
       .then(([claimData, policyData]) => {
         if (cancelled) return
@@ -35,7 +38,7 @@ export default function DashboardPage() {
       .catch(() => { if (!cancelled) setError('Could not load your dashboard. Is the backend running?') })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [policyNo])
+  }, [policyNo, user?.user_id])
 
   const active = claims.filter((c) => ACTIVE_STATUSES.includes(c.status))
   const closed = claims.filter((c) => CLOSED_STATUSES.includes(c.status))

@@ -6,6 +6,7 @@ import { Bell, Inbox } from 'lucide-react'
 import { EmptyState, Spinner, ErrorNote } from '../components/ui'
 import { getClaim, listClaims } from '../services/claimService'
 import { apiClient } from '../services/apiClient'
+import { useDemoIdentity } from '../context/DemoUserContext'
 import { formatDateTime, statusLabel } from '../utils/format'
 
 const NOTIF_LABELS = {
@@ -20,6 +21,7 @@ const NOTIF_LABELS = {
 }
 
 export default function NotificationsPage() {
+  const { user } = useDemoIdentity()
   const [claims, setClaims] = useState([])
   const [selected, setSelected] = useState('')
   const [notifications, setNotifications] = useState([])
@@ -28,7 +30,7 @@ export default function NotificationsPage() {
   const [error, setError] = useState('')
 
   useEffect(() => {
-    listClaims({ limit: 200 })
+    listClaims({ limit: 200, userId: user?.user_id })
       .then((data) => {
         setClaims(data.claims)
         const last = localStorage.getItem('claimdesk:last_claim')
@@ -38,7 +40,7 @@ export default function NotificationsPage() {
       })
       .catch(() => setError('Could not load notifications. Is the backend running?'))
       .finally(() => setLoading(false))
-  }, [])
+  }, [user?.user_id])
 
   useEffect(() => {
     if (!selected) return

@@ -1,0 +1,33 @@
+stateDiagram-v2
+    direction LR
+
+    [*] --> docs_pending: Customer files claim<br/>(some documents missing)
+    [*] --> manual_review: Customer files claim<br/>(all documents listed)
+
+    docs_pending --> manual_review: Customer uploads docs<br/>("Update Claim" / photos)
+
+    manual_review --> senior_review: Ops escalates
+    manual_review --> fast_track_approved: Ops fast-tracks
+    manual_review --> approved: Ops approves
+    manual_review --> reject_recommended: Ops recommends rejection
+
+    senior_review --> approved
+    senior_review --> reject_recommended
+
+    fast_track_approved --> approved
+    approved --> customer_confirmation: Payout confirmation
+    approved --> settled: Settled
+
+    customer_confirmation --> settled
+    reject_recommended --> rejected
+    rejected --> auto_closed
+
+    docs_pending --> docs_pending: Ops rejects a document →<br/>requirement reopens ("missing"),<br/>customer resubmits (history kept)
+    note right of docs_pending
+        Ops can request an extra document
+        from ANY status (DOCUMENT_REQUESTED):
+        it appears in "we still need from you"
+    end note
+
+    settled --> [*]
+    auto_closed --> [*]

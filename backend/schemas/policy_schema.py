@@ -23,6 +23,8 @@ class PolicyResponse(BaseModel):
     holder_first_name: str
     holder_last_name: str | None = None
     city: str | None = None
+    # Owning customer account (demo identity for the customer portal).
+    user_id: int | None = None
     reg_no: str
     make_model: str
     first_registration_date: date | None = None

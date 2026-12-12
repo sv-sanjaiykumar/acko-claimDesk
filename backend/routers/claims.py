@@ -58,6 +58,7 @@ def list_claims(
     status: ClaimStatus | None = None,
     claim_type: ClaimType | None = None,
     policy_no: str | None = None,
+    user_id: int | None = Query(default=None, description="Scope to one customer's claims"),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
@@ -65,7 +66,7 @@ def list_claims(
     """Claim list with filters (queue for ops, "my claims" for customers)."""
     claims, total = ClaimRepository(db).list(
         status=status, claim_type=claim_type, policy_no=policy_no,
-        limit=limit, offset=offset,
+        user_id=user_id, limit=limit, offset=offset,
     )
     return ClaimListEnvelope(
         claims=[ClaimListResponse.model_validate(c) for c in claims],

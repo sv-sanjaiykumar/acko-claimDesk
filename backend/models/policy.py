@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 
-from sqlalchemy import Date, DateTime, Enum, Numeric, String, func
+from sqlalchemy import Date, DateTime, Enum, ForeignKey, Numeric, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -19,6 +19,11 @@ class Policy(Base):
     holder_first_name: Mapped[str] = mapped_column(String(80), nullable=False)
     holder_last_name: Mapped[str | None] = mapped_column(String(80))
     city: Mapped[str | None] = mapped_column(String(80))
+
+    # Owning customer account (demo: seeded from the holder name; real auth
+    # will replace the seeding with registration).
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
+    customer: Mapped["User | None"] = relationship()  # noqa: F821
 
     # Vehicle
     reg_no: Mapped[str] = mapped_column(String(20), index=True, nullable=False)

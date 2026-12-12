@@ -6,6 +6,7 @@ import { FileText, Search, ChevronRight } from 'lucide-react'
 import StatusBadge from '../components/StatusBadge'
 import { EmptyState, Spinner, ErrorNote } from '../components/ui'
 import { listClaims } from '../services/claimService'
+import { useDemoIdentity } from '../context/DemoUserContext'
 import { formatDate, formatINR } from '../utils/format'
 
 const FILTERS = [
@@ -20,6 +21,7 @@ const FILTERS = [
 
 export default function ClaimsListPage() {
   const [searchParams] = useSearchParams()
+  const { user } = useDemoIdentity()
   const [claims, setClaims] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -29,12 +31,13 @@ export default function ClaimsListPage() {
   useEffect(() => {
     let cancelled = false
     setLoading(true)
-    listClaims({ limit: 200 })
+    // Only this customer's claims (backend scopes via their policies).
+    listClaims({ limit: 200, userId: user?.user_id })
       .then((data) => { if (!cancelled) setClaims(data.claims) })
       .catch(() => { if (!cancelled) setError('Could not load claims. Is the backend running?') })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [])
+  }, [user?.user_id])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()

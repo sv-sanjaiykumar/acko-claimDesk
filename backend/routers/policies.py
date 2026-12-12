@@ -12,9 +12,13 @@ router = APIRouter(prefix="/api/policies", tags=["policies"])
 
 
 @router.get("", response_model=list[PolicyResponse])
-def list_policies(db: Session = Depends(get_db)) -> list[PolicyResponse]:
-    """All policies in the dataset (no customer accounts yet, so unscoped)."""
-    return [PolicyResponse.model_validate(p) for p in PolicyRepository(db).list()]
+def list_policies(
+    user_id: int | None = Query(default=None, description="Scope to one customer"),
+    db: Session = Depends(get_db),
+) -> list[PolicyResponse]:
+    """Policies in the dataset; pass user_id for one customer's own policies."""
+    return [PolicyResponse.model_validate(p)
+            for p in PolicyRepository(db).list(user_id=user_id)]
 
 
 @router.get("/lookup", response_model=PolicyResponse)

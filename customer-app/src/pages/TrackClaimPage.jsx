@@ -127,14 +127,6 @@ export default function TrackClaimPage() {
     setPendingDocType('')
   }
 
-  function clearStaged(docType) {
-    setStagedDocs((prev) => {
-      const next = { ...prev }
-      delete next[docType]
-      return next
-    })
-  }
-
   /**
    * "Update Claim": upload every staged document against the existing claim
    * ID, wait for backend persistence, then refresh and confirm. A failure

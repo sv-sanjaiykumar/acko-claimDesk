@@ -20,13 +20,14 @@ export function getClaim(claimId) {
 }
 
 /**
- * List claims, e.g. all claims filed against one policy.
- * @param {{policyNo?: string}} [filters]
+ * List claims, e.g. all claims filed by one customer or against one policy.
+ * @param {{policyNo?: string, userId?: number}} [filters]
  * @returns {Promise<{claims: object[], total: number}>}
  */
 export function listClaims(filters = {}) {
   const params = new URLSearchParams()
   if (filters.policyNo) params.set('policy_no', filters.policyNo)
+  if (filters.userId != null) params.set('user_id', String(filters.userId))
   const query = params.toString()
   return apiClient.get(`/api/claims${query ? `?${query}` : ''}`)
 }

@@ -1,37 +1,76 @@
-// My Policies: full coverage details per policy.
+// My Policies: only the current demo customer's policies, never the whole
+// dataset. Includes the identity switcher (no login yet — choose which
+// seeded customer you are viewing as) and per-policy "file another claim".
 
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ScrollText } from 'lucide-react'
+import { CircleUserRound, FilePlus2, ScrollText } from 'lucide-react'
 import { EmptyState, Spinner, ErrorNote } from '../components/ui'
+import { useDemoIdentity } from '../context/DemoUserContext'
 import { listPolicies } from '../services/policyService'
 import { formatDate, formatINR } from '../utils/format'
 
 export default function PoliciesPage() {
+  const { user, identities, ready, select } = useDemoIdentity()
   const [policies, setPolicies] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
+  // Refetch whenever the viewing identity changes — this page shows one
+  // customer's policies, scoped by the backend (?user_id=).
   useEffect(() => {
+    if (!user) return undefined // identity still bootstrapping
     let cancelled = false
-    listPolicies()
+    setLoading(true)
+    setError('')
+    listPolicies({ userId: user.user_id })
       .then((data) => { if (!cancelled) setPolicies(data.policies) })
       .catch(() => { if (!cancelled) setError('Could not load policies. Is the backend running?') })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [])
+  }, [user])
 
   return (
     <main className="page">
       <h1>My policies</h1>
-      <p className="hint">Coverage details for every policy in the demo dataset.</p>
+      <p className="hint">
+        Coverage details for {user ? user.name : 'your'}&rsquo;s policies. You can
+        file any number of claims on a policy — one per incident.
+      </p>
+
+      {identities.length > 0 && (
+        <div className="identity-bar card">
+          <CircleUserRound size={18} aria-hidden="true" />
+          <label>
+            <span className="hint">Viewing as</span>
+            <select
+              value={user?.user_id ?? ''}
+              onChange={(e) => {
+                const next = identities.find((o) => o.user_id === Number(e.target.value))
+                if (next) select(next)
+              }}
+            >
+              {identities.map((identity) => (
+                <option key={identity.user_id} value={identity.user_id}>
+                  {identity.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className="hint">Demo mode: switch customer to see their data.</span>
+        </div>
+      )}
 
       <ErrorNote>{error}</ErrorNote>
       {loading && <Spinner />}
 
-      {!loading && policies.length === 0 && (
-        <EmptyState icon={ScrollText} title="No policies found">
-          <p>Try resetting the demo data from the ops app.</p>
+      {!loading && ready && !user && (
+        <EmptyState icon={CircleUserRound} title="No identity selected" />
+      )}
+
+      {!loading && user && policies.length === 0 && (
+        <EmptyState icon={ScrollText} title="No policies for this customer">
+          <p>Switch the demo identity above or reset the demo data.</p>
         </EmptyState>
       )}
 
@@ -59,7 +98,13 @@ export default function PoliciesPage() {
             <Link to={`/claims?policy_no=${policy.policy_no}`} className="btn btn-ghost">
               Claims on this policy
             </Link>
-            <Link to="/claims/new" className="btn btn-primary">File a claim</Link>
+            {/* Prefills the wizard with THIS policy — no re-entering numbers. */}
+            <Link
+              to={`/claims/new?policy_no=${encodeURIComponent(policy.policy_no)}`}
+              className="btn btn-primary"
+            >
+              <FilePlus2 size={15} strokeWidth={2} aria-hidden="true" /> File another claim
+            </Link>
           </div>
         </section>
       ))}

@@ -2,8 +2,8 @@
 // Step state lives here; each step is a small presentational component in
 // features/claims/. On submit the payload matches the backend ClaimCreate.
 
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import Stepper from '../components/Stepper'
 import PolicyStep from '../features/claims/PolicyStep'
 import IncidentStep from '../features/claims/IncidentStep'
@@ -11,6 +11,7 @@ import GarageStep from '../features/claims/GarageStep'
 import DocumentsStep from '../features/claims/DocumentsStep'
 import EstimateStep from '../features/claims/EstimateStep'
 import { createClaim } from '../services/claimService'
+import { listPolicies } from '../services/policyService'
 
 const STEPS = ['Your policy', 'What happened', 'Garage', 'Documents', 'Estimate']
 
@@ -38,6 +39,28 @@ export default function FileClaimPage() {
   const [submitError, setSubmitError] = useState('')
   const [filed, setFiled] = useState(null) // response from the API
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  // "File another claim on this policy" links here with ?policy_no= — the
+  // policy is resolved once and the wizard starts at step 2 (What happened).
+  const prefillDone = useRef(false)
+
+  useEffect(() => {
+    const policyNo = searchParams.get('policy_no')
+    if (!policyNo || prefillDone.current) return
+    prefillDone.current = true
+    // One-shot GET; no cancellation flag — React StrictMode's simulated
+    // unmount/remount would otherwise discard the result of the first run
+    // while the ref guard blocks the second.
+    listPolicies()
+      .then(({ policies }) => {
+        const match = policies.find((p) => p.policy_no === policyNo)
+        if (match) {
+          setForm((prev) => ({ ...prev, policy: match }))
+          setStep(1) // skip "Your policy" — it's already identified
+        }
+      })
+      .catch(() => { /* fall back to the normal lookup step */ })
+  }, [searchParams])
 
   const patchForm = (patch) => setForm((prev) => ({ ...prev, ...patch }))
 
@@ -91,6 +114,12 @@ export default function FileClaimPage() {
     <main className="page">
       <h1>File a claim</h1>
       <Stepper steps={STEPS} current={step} />
+
+      {form.policy && step > 0 && (
+        <p className="prefill-note hint">
+          Claim on policy <strong>{form.policy.policy_no}</strong> · {form.policy.make_model} ({form.policy.reg_no}) — another claim on the same policy is fine, one per incident.
+        </p>
+      )}
 
       {step === 0 && (
         <PolicyStep form={form} patchForm={patchForm} onNext={() => setStep(1)} />

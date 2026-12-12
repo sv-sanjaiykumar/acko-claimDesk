@@ -62,11 +62,11 @@ npm run dev
 | Method & path | Who | Purpose |
 |---|---|---|
 | `GET /health` | — | Liveness check |
-| `GET /api/policies` | customer | List seeded policies |
+| `GET /api/policies` | customer | List policies (`?user_id=` scopes to one customer) |
 | `GET /api/policies/lookup?policy_no=&reg_no=` | customer | Validate policy before filing |
 | `GET /api/garages` | customer | Network garages (wizard + edit) |
-| `POST /api/claims` | customer | File a claim (kit shape: `garage_id`, `documents_submitted`, `estimate[]`) |
-| `GET /api/claims` | both | List/filter claims (`?status=&policy_no=…`) |
+| `POST /api/claims` | customer | File a claim (kit shape: `garage_id`, `documents_submitted`, `estimate[]`); multiple claims per policy allowed |
+| `GET /api/claims` | both | List/filter claims (`?status=&policy_no=&user_id=…`) |
 | `GET /api/claims/{id}` | both | Full claim detail (docs, requirements, photos, estimate, events, `version`) |
 | `PATCH /api/claims/{id}` | customer | Edit description/garage/declarations (`expected_version` → 409) |
 | `PATCH /api/claims/{id}/status` | ops | Change status with audit note (`expected_version` → 409) |
@@ -173,6 +173,15 @@ page stages multiple documents and submits them with one explicit
 **Update Claim** button; ops has a **Request document** modal and live
 refresh on every customer action.
 
+**Customer identity scoping** — policies are linked to customer accounts
+(`policies.user_id`, seeded one user per policy holder). The customer portal
+picks a demo identity (persisted in localStorage, switchable on the Policies
+and Profile pages) and every "my data" page — policies, vehicles, claims,
+dashboard, notifications — is scoped server-side via `?user_id=`. A customer
+sees only their own policies and claims, never another holder's. Multiple
+claims on the same policy are supported: the policy card's **File another
+claim** link prefills the wizard with that policy and skips the lookup step.
+
 ### Tests
 
 ```bash
@@ -208,6 +217,103 @@ requirement list and unblocks upload.
    one gets a 409 and reloads current state instead of clobbering.
 7. **Demo reset** — `POST /api/admin/reset` truncates and reseeds the
    database from the buildathon kit data (`backend/seed_data/`).
+
+## Feature map
+
+Architecture and live-sync flow (every arrow is a feature that exists today):
+
+```mermaid
+flowchart TB
+    subgraph CUSTOMER["Customer app — React+Vite :3000"]
+        direction TB
+        C1["Filing wizard (5 steps)<br/>policy → incident → garage → docs → estimate"]
+        C2["Track claim<br/>status • timeline • photos • documents"]
+        C3["My policies / vehicles / claims<br/>demo identity scoping (?user_id=)"]
+        C4["Update Claim<br/>stage multiple docs, submit once"]
+        C5["Notifications inbox<br/>per-claim events"]
+    end
+
+    subgraph OPS["Ops app — React+Vite :3001"]
+        direction TB
+        O1["Claims queue<br/>search • filters • pagination"]
+        O2["Claim workspace<br/>status + audit note • internal notes"]
+        O3["Document verify / reject<br/>with remarks"]
+        O4["Request document modal<br/>customer-visible reason"]
+        O5["Dashboards • verification queue<br/>SLA • reports (CSV)"]
+    end
+
+    subgraph BACKEND["FastAPI backend — :8000"]
+        direction TB
+        R["REST API routers<br/>claims • policies • documents<br/>notifications • admin"]
+        S["Services<br/>claim_service (workflow + version bump)<br/>sync_service (outbox) • seed_service"]
+        HUB["WebSocket hub<br/>/ws/claims/:claim_id?viewer=customer|ops"]
+        OB[("event_outbox<br/>transactional outbox")]
+    end
+
+    DB[(PostgreSQL<br/>11 tables + event_outbox)]
+    FS[("uploads/<br/>photos & documents on disk")]
+
+    C1 --> R
+    C2 --> R
+    C3 --> R
+    C4 --> R
+    C5 --> R
+    O1 --> R
+    O2 --> R
+    O3 --> R
+    O4 --> R
+    O5 --> R
+
+    R --> S
+    S --> DB
+    S --> FS
+    S -- "same transaction" --> OB
+    OB -- "publish after commit" --> HUB
+    HUB -- "live events (customer audience)" --> C2
+    HUB -- "live events (all audiences)" --> O2
+    HUB -- "replay missed events on reconnect" --> C2
+```
+
+Claim lifecycle (statuses implemented end-to-end, with the sync loops):
+
+```mermaid
+stateDiagram-v2
+    direction LR
+
+    [*] --> docs_pending: Customer files claim<br/>(some documents missing)
+    [*] --> manual_review: Customer files claim<br/>(all documents listed)
+
+    docs_pending --> manual_review: Customer uploads docs<br/>("Update Claim" / photos)
+
+    manual_review --> senior_review: Ops escalates
+    manual_review --> fast_track_approved: Ops fast-tracks
+    manual_review --> approved: Ops approves
+    manual_review --> reject_recommended: Ops recommends rejection
+
+    senior_review --> approved
+    senior_review --> reject_recommended
+
+    fast_track_approved --> approved
+    approved --> customer_confirmation: Payout confirmation
+    approved --> settled: Settled
+
+    customer_confirmation --> settled
+    reject_recommended --> rejected
+    rejected --> auto_closed
+
+    docs_pending --> docs_pending: Ops rejects a document →<br/>requirement reopens, customer resubmits
+    note right of docs_pending
+        Ops can request an extra document
+        from ANY status: it appears in
+        "we still need from you"
+    end note
+
+    settled --> [*]
+    auto_closed --> [*]
+```
+
+Standalone copies live in `docs/feature-map.mmd` and
+`docs/claim-lifecycle.mmd`.
 
 ## Known gaps / honest limits
 

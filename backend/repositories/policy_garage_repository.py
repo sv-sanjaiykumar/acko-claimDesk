@@ -25,9 +25,12 @@ class PolicyRepository:
             select(Policy).where(Policy.policy_no == policy_no, Policy.reg_no == reg_no)
         )
 
-    def list(self) -> list[Policy]:
-        """All policies (demo dataset has no customer accounts to scope by)."""
-        return list(self.db.scalars(select(Policy).order_by(Policy.policy_no)))
+    def list(self, user_id: int | None = None) -> list[Policy]:
+        """All policies, or only one customer's when user_id is given."""
+        stmt = select(Policy).order_by(Policy.policy_no)
+        if user_id is not None:
+            stmt = stmt.where(Policy.user_id == user_id)
+        return list(self.db.scalars(stmt))
 
 
 class GarageRepository:
