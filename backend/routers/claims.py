@@ -1,0 +1,210 @@
+"""Claim endpoints — filing (customer) and reading (both apps).
+
+Status changes, notes and SLA operations arrive with the ops app / Level 2.
+"""
+
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.dependencies import get_db
+from constants.enums import ClaimStatus, ClaimType, DocumentType
+from constants.playbook import missing_documents_for, required_documents_for
+from repositories.claim_repository import ClaimRepository
+from routers.uploads import DOCUMENT_MIME_TYPES, save_upload
+from schemas.claim_schema import (
+    ClaimCreate,
+    ClaimCreatedResponse,
+    ClaimListEnvelope,
+    ClaimListResponse,
+    ClaimNoteCreate,
+    ClaimResponse,
+    ClaimStatusUpdate,
+    ClaimUpdate,
+)
+from services import claim_service
+
+router = APIRouter(prefix="/api/claims", tags=["claims"])
+
+
+@router.post("", response_model=ClaimCreatedResponse, status_code=201)
+def create_claim(payload: ClaimCreate, db: Session = Depends(get_db)) -> ClaimCreatedResponse:
+    """File a new claim (customer app, final step of the wizard)."""
+    try:
+        claim = claim_service.create_claim(db, payload)
+    except claim_service.UnknownReferenceError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    missing = [d.value for d in missing_documents_for(payload.claim_type,
+                                                      payload.documents_submitted)]
+    return ClaimCreatedResponse(
+        claim_id=claim.public_id,
+        status=claim.status,
+        missing_documents=missing,
+        message=(
+            "We've received your claim. Please upload the missing documents."
+            if missing
+            else "We've received your claim. Our team will review it shortly."
+        ),
+    )
+
+
+@router.get("", response_model=ClaimListEnvelope)
+def list_claims(
+    status: ClaimStatus | None = None,
+    claim_type: ClaimType | None = None,
+    policy_no: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+) -> ClaimListEnvelope:
+    """Claim list with filters (queue for ops, "my claims" for customers)."""
+    claims, total = ClaimRepository(db).list(
+        status=status, claim_type=claim_type, policy_no=policy_no,
+        limit=limit, offset=offset,
+    )
+    return ClaimListEnvelope(
+        claims=[ClaimListResponse.model_validate(c) for c in claims],
+        total=total,
+    )
+
+
+@router.get("/{claim_id}", response_model=ClaimResponse)
+def get_claim(claim_id: str, db: Session = Depends(get_db)) -> ClaimResponse:
+    """Full claim detail: policy, garage, documents, photos, estimate, history."""
+    claim = ClaimRepository(db).get_by_public_id(claim_id)
+    if claim is None:
+        raise HTTPException(status_code=404, detail=f"Claim {claim_id} not found")
+
+    data = ClaimResponse.model_validate(claim)
+    data.missing_documents = [
+        r.doc_type.value for r in claim.document_requirements if r.status == "missing"
+    ]
+    return data
+
+
+@router.patch("/{claim_id}", response_model=ClaimResponse)
+def update_claim(
+    claim_id: str,
+    payload: ClaimUpdate,
+    db: Session = Depends(get_db),
+) -> ClaimResponse:
+    """Apply customer edits (description, garage, declarations) to a claim."""
+    claim = _get_claim_or_404(db, claim_id)
+    try:
+        claim_service.update_claim(db, claim, payload)
+    except claim_service.UnknownReferenceError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    data = ClaimResponse.model_validate(claim)
+    data.missing_documents = [
+        r.doc_type.value for r in claim.document_requirements if r.status == "missing"
+    ]
+    return data
+
+
+@router.patch("/{claim_id}/status", response_model=ClaimResponse)
+def update_claim_status(
+    claim_id: str,
+    payload: ClaimStatusUpdate,
+    db: Session = Depends(get_db),
+) -> ClaimResponse:
+    """Ops action: move a claim to a new status (audit-noted)."""
+    claim = _get_claim_or_404(db, claim_id)
+    claim_service.update_claim_status(db, claim, payload.new_status, payload.note)
+
+    data = ClaimResponse.model_validate(claim)
+    data.missing_documents = [
+        r.doc_type.value for r in claim.document_requirements if r.status == "missing"
+    ]
+    return data
+
+
+@router.post("/{claim_id}/notes", status_code=201, response_model=ClaimResponse)
+def add_claim_note(
+    claim_id: str,
+    payload: ClaimNoteCreate,
+    db: Session = Depends(get_db),
+) -> ClaimResponse:
+    """Ops action: append a note to the claim's audit trail."""
+    claim = _get_claim_or_404(db, claim_id)
+    claim_service.add_note(db, claim, payload.note, payload.visibility)
+
+    data = ClaimResponse.model_validate(claim)
+    data.missing_documents = [
+        r.doc_type.value for r in claim.document_requirements if r.status == "missing"
+    ]
+    return data
+
+
+@router.post("/{claim_id}/photos", status_code=201)
+async def upload_photo(
+    claim_id: str,
+    file: UploadFile,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Upload a damage photo for a claim (customer app)."""
+    claim = _get_claim_or_404(db, claim_id)
+
+    settings = get_settings()
+    stored_name, file_size = await save_upload(file, claim.public_id, settings.upload_dir,
+                                               folder="photos")
+    file_path = f"uploads/claims/{claim.public_id}/photos/{stored_name}"
+
+    claim_service.add_photo(
+        db, claim, file_name=file.filename or stored_name,
+        file_path=file_path, mime_type=file.content_type, file_size=file_size,
+    )
+    return {"claim_id": claim.public_id, "file_name": file.filename,
+            "file_path": file_path, "url": f"/{file_path}"}
+
+
+@router.post("/{claim_id}/documents", status_code=201)
+async def upload_document(
+    claim_id: str,
+    doc_type: str = Form(...),
+    file: UploadFile = ...,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Upload a required document for a claim AFTER filing (customer app).
+
+    Used when the customer didn't have e.g. the repair estimate at filing time.
+    """
+    claim = _get_claim_or_404(db, claim_id)
+
+    try:
+        document_type = DocumentType(doc_type.lower())
+    except ValueError:
+        raise HTTPException(status_code=422,
+                            detail=f"Unknown document type '{doc_type}'") from None
+
+    if document_type == DocumentType.PHOTOS:
+        raise HTTPException(
+            status_code=422,
+            detail="Damage photos are uploaded through the photo upload endpoint.",
+        )
+    required = {d.value for d in required_documents_for(claim.claim_type)}
+    if document_type.value not in required:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{document_type.value} is not required for a {claim.claim_type.value} claim.",
+        )
+
+    settings = get_settings()
+    stored_name, _ = await save_upload(file, claim.public_id, settings.upload_dir,
+                                       folder="documents", allowed_types=DOCUMENT_MIME_TYPES)
+    file_path = f"uploads/claims/{claim.public_id}/documents/{stored_name}"
+
+    claim_service.add_document(db, claim, document_type,
+                               file_name=file.filename or stored_name, file_path=file_path)
+    return {"claim_id": claim.public_id, "doc_type": document_type.value,
+            "file_name": file.filename, "url": f"/{file_path}"}
+
+
+def _get_claim_or_404(db: Session, claim_id: str):
+    claim = ClaimRepository(db).get_by_public_id(claim_id)
+    if claim is None:
+        raise HTTPException(status_code=404, detail=f"Claim {claim_id} not found")
+    return claim

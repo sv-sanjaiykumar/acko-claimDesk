@@ -1,0 +1,29 @@
+# Environment files (real credentials) — only .env.example is committed
+.env
+.env.local
+.env.*.local
+backend/.env
+
+# Python
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Node
+node_modules/
+
+# Build output
+dist/
+build/
+
+# Uploaded customer documents and images (keep folder structure via .gitkeep)
+backend/uploads/claims/*
+backend/uploads/temporary/*
+!backend/uploads/**/.gitkeep
+
+# Temporary / OS files
+tmp/
+.DS_Store
+*.log
