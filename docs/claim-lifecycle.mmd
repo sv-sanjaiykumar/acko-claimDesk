@@ -6,15 +6,15 @@ stateDiagram-v2
 
     docs_pending --> manual_review: Customer uploads docs<br/>("Update Claim" / photos)
 
-    manual_review --> senior_review: Ops escalates
-    manual_review --> fast_track_approved: Ops fast-tracks
+    manual_review --> senior_review: Ops escalates<br/>(or estimate > auto-approval ceiling)
+    manual_review --> fast_track_approved: Automation fast-tracks<br/>(all rules pass, estimate ≤ ₹60k)
     manual_review --> approved: Ops approves
     manual_review --> reject_recommended: Ops recommends rejection
 
     senior_review --> approved
     senior_review --> reject_recommended
 
-    fast_track_approved --> approved
+    fast_track_approved --> approved: Payout computed →<br/>system completes approval
     approved --> customer_confirmation: Payout confirmation
     approved --> settled: Settled
 

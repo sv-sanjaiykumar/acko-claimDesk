@@ -2,7 +2,9 @@
 
 Claims product for car insurance: a customer app for filing and tracking
 claims, an ops desk for the claims team, and a shared backend API on top of
-PostgreSQL.
+PostgreSQL. Straightforward claims are triaged, fast-tracked and approved
+automatically by a deterministic, fully audited rules engine; everything
+else routes to a human with the evidence attached.
 
 ## Architecture
 
@@ -98,12 +100,17 @@ npm run dev
 
 ## Structure
 
-- `backend/` — FastAPI app (`app/`), packages for `models`, `schemas`,
-  `repositories`, `services`, `routers`, `constants`, `utils`; Alembic
-  migrations in `alembic/`; seed data in `seed_data/`; uploaded files in
-  `uploads/`.
+- `backend/` — FastAPI app (`app/`, incl. `app/jobs/` for the SLA monitor),
+  packages for `models`, `schemas`, `repositories`, `services` (claims,
+  policy issuing, sync/outbox, and the Level 2 engine: `triage_service`,
+  `fast_track_service`, `payout_service`, `sla_service`,
+  `automation_notification_service`, `automation_pipeline`), `routers`
+  (incl. `routers/automation.py`), `constants` (playbook +
+  `automation_rules.py` ruleset), `utils`; Alembic migrations in `alembic/`;
+  seed data in `seed_data/`; uploaded files in `uploads/`.
 - `customer-app/` — customer-facing React app.
-- `ops-app/` — operations-facing React app.
+- `ops-app/` — operations-facing React app (incl. the Automation dashboard,
+  real SLA page, and the claim workspace's Automation tab).
 
 ## What's built so far
 
@@ -118,10 +125,12 @@ endpoint, both frontends talk only to the backend API.
 
 ### Phase 2 — Data model
 
-10 tables (SQLAlchemy 2.x, Alembic-managed): `users`, `policies`, `garages`,
+15 tables (SQLAlchemy 2.x, Alembic-managed): `users`, `policies`, `garages`,
 `claims`, `claim_documents`, `claim_document_requirements`, `claim_photos`,
 `estimate_lines`, `claim_events`, `notifications` — plus `event_outbox`
-(sync phase). Key conventions:
+(sync phase) and the Level 2 automation tables `claim_triage_results`,
+`claim_automation_decisions`, `payout_calculations`, `sla_tracking`,
+`automation_run_state`. Key conventions:
 
 - Public claim IDs (`CL-0101…`) are separate from internal PKs.
 - Money is NUMERIC; timestamps UTC; enums stored as strings.
@@ -147,10 +156,10 @@ charts and CSV export.
 (`constants/playbook.py`): accident → RC, driving licence, repair estimate,
 photos; theft → + FIR, both keys; flood/glass → RC, photos, repair estimate.
 A claim lands in `docs_pending` when documents are missing, otherwise
-`manual_review`. `estimated_payable_inr` stays NULL — payout calculation is
-the (future) Level 2 engine's job. Theft claims skip the garage step
-entirely (`claims.garage_code` is nullable); every other claim type still
-requires one.
+`manual_review`. Theft claims skip the garage step entirely
+(`claims.garage_code` is nullable); every other claim type still requires
+one. `estimated_payable_inr` is filled by the Level 2 payout engine when a
+claim is approved (see the Level 2 section below).
 
 ### Phase 4 — Two-way portal synchronization
 
@@ -178,7 +187,10 @@ writes may pass `expected_version` and a stale write is rejected with
 
 **Event types published** — `DOCUMENT_UPLOADED`, `DOCUMENT_VERIFIED`,
 `DOCUMENT_REJECTED`, `DOCUMENT_REQUESTED`, `CLAIM_STATUS_CHANGED`,
-`CLAIM_UPDATED`, `CLAIM_ACTIVITY_CREATED`.
+`CLAIM_UPDATED`, `CLAIM_ACTIVITY_CREATED`, plus the automation events
+`PAYOUT_ESTIMATED`, `RISK_INDICATOR`, `SLA_WARNING`, `SLA_BREACH`,
+`SLA_ESCALATED`, and per-event customer/ops notification events
+(`CUSTOMER_*`, `OPS_*`) generated idempotently by the notification engine.
 
 **Document requests & resubmission loop** — ops can request an additional
 document (even one outside the playbook) with a customer-visible reason. The
@@ -201,6 +213,15 @@ ops-only; customers can never scope to someone else). A customer sees only
 their own policies and claims, never another holder's. Multiple claims on the
 same policy are supported: the policy card's **File another claim** link
 prefills the wizard with that policy and skips the lookup step.
+
+**Multiple vehicles per customer** — a customer can insure more than one car.
+The Vehicles page has an **Add vehicle** form (registration, make & model,
+city, IDV, zero-dep add-on); submitting it issues a real one-year policy
+(`POST /api/policies`, customer-only) whose number continues the seeded
+sequence (`MP-1013`, `MP-1014`, …) with the base OD premium estimated at ~3%
+of IDV. The new car appears on My vehicles and My policies, is set as the
+active policy for the dashboard/filing context, and accepts claims exactly
+like a seeded one. Duplicate registrations are rejected with **409**.
 
 **Authentication & roles** — `POST /api/auth/register`, `POST /api/auth/login`
 and `GET /api/auth/me` issue HS256 JWTs (PyJWT); passwords are stored as
@@ -318,8 +339,8 @@ flowchart TB
     subgraph CUSTOMER["Customer app — React+Vite :3000"]
         direction TB
         C1["Filing wizard (5 steps)<br/>policy → incident → garage → docs → estimate"]
-        C2["Track claim<br/>status • timeline • photos • documents"]
-        C3["My policies / vehicles / claims<br/>demo identity scoping (?user_id=)"]
+        C2["Track claim<br/>status • timeline • photos • documents<br/>live approved amount"]
+        C3["My policies / vehicles / claims<br/>account-scoped • multi-vehicle<br/>(Add vehicle issues a real policy)"]
         C4["Update Claim<br/>stage multiple docs, submit once"]
         C5["Notifications inbox<br/>per-claim events"]
     end
@@ -327,21 +348,22 @@ flowchart TB
     subgraph OPS["Ops app — React+Vite :3001"]
         direction TB
         O1["Claims queue<br/>search • filters • pagination"]
-        O2["Claim workspace<br/>status + audit note • internal notes"]
-        O3["Document verify / reject<br/>with remarks"]
+        O2["Claim workspace<br/>status + audit note • internal notes<br/>Automation tab (rules • payout • decisions)"]
+        O3["Document verify / reject<br/>with remarks — triggers re-triage"]
         O4["Request document modal<br/>customer-visible reason"]
-        O5["Dashboards • verification queue<br/>SLA • reports (CSV)"]
+        O5["Automation dashboard (fast-track queue)<br/>real SLA clocks • reports (CSV)"]
     end
 
     subgraph BACKEND["FastAPI backend — :8000"]
         direction TB
-        R["REST API routers<br/>claims • policies • documents<br/>notifications • admin"]
-        S["Services<br/>claim_service (workflow + version bump)<br/>sync_service (outbox) • seed_service"]
-        HUB["WebSocket hub<br/>/ws/claims/:claim_id?viewer=customer|ops"]
-        OB[("event_outbox<br/>transactional outbox")]
+        R["REST API routers<br/>claims • policies • documents<br/>notifications • automation • admin"]
+        S["Services<br/>claim_service (workflow + version bump)<br/>triage • fast_track • payout • SLA"]
+        HUB["WebSocket hub<br/>/ws/claims/:claim_id?token=JWT"]
+        OB[("event_outbox<br/>transactional outbox + idempotency keys")]
+        JOB["SLA monitor job<br/>(60s, idempotent)"]
     end
 
-    DB[(PostgreSQL<br/>11 tables + event_outbox)]
+    DB[(PostgreSQL<br/>15 tables incl. triage/decision/<br/>payout/SLA history)]
     FS[("uploads/<br/>photos & documents on disk")]
 
     C1 --> R
@@ -363,9 +385,10 @@ flowchart TB
     HUB -- "live events (customer audience)" --> C2
     HUB -- "live events (all audiences)" --> O2
     HUB -- "replay missed events on reconnect" --> C2
+    JOB --> S
 ```
 
-Claim lifecycle (statuses implemented end-to-end, with the sync loops):
+Claim lifecycle (statuses implemented end-to-end, with the automation paths):
 
 ```mermaid
 stateDiagram-v2
@@ -376,15 +399,15 @@ stateDiagram-v2
 
     docs_pending --> manual_review: Customer uploads docs<br/>("Update Claim" / photos)
 
-    manual_review --> senior_review: Ops escalates
-    manual_review --> fast_track_approved: Ops fast-tracks
+    manual_review --> senior_review: Ops escalates<br/>(or estimate > auto-approval ceiling)
+    manual_review --> fast_track_approved: Automation fast-tracks<br/>(all rules pass, estimate ≤ ₹60k)
     manual_review --> approved: Ops approves
     manual_review --> reject_recommended: Ops recommends rejection
 
     senior_review --> approved
     senior_review --> reject_recommended
 
-    fast_track_approved --> approved
+    fast_track_approved --> approved: Payout computed →<br/>system completes approval
     approved --> customer_confirmation: Payout confirmation
     approved --> settled: Settled
 
