@@ -79,14 +79,26 @@ def lookup_policy(db: Session, policy_no: str, reg_no: str):
     return policy
 
 
-def create_claim(db: Session, payload: ClaimCreate) -> Claim:
-    """File a new claim: validate references, compute document requirements, persist."""
+def create_claim(db: Session, payload: ClaimCreate,
+                 customer_id: int | None = None) -> Claim:
+    """File a new claim: validate references, compute document requirements, persist.
+
+    The garage is required for repairable claims but not for theft — a stolen
+    car is not repaired, so the customer chooses no garage.
+    """
     policy = PolicyRepository(db).get_by_policy_no(payload.policy_no)
     if policy is None:
         raise UnknownReferenceError(f"Policy {payload.policy_no} not found")
-    garage = GarageRepository(db).get_by_code(payload.garage_id)
-    if garage is None:
-        raise UnknownReferenceError(f"Garage {payload.garage_id} not found")
+
+    if payload.garage_id is None and payload.claim_type != ClaimType.THEFT:
+        raise UnknownReferenceError(
+            "A garage is required for this claim type (theft claims excepted)"
+        )
+    garage = None
+    if payload.garage_id is not None:
+        garage = GarageRepository(db).get_by_code(payload.garage_id)
+        if garage is None:
+            raise UnknownReferenceError(f"Garage {payload.garage_id} not found")
 
     claim_repo = ClaimRepository(db)
     submitted = {d.upper() for d in payload.documents_submitted}
@@ -94,6 +106,7 @@ def create_claim(db: Session, payload: ClaimCreate) -> Claim:
 
     claim = Claim(
         public_id=claim_repo.next_public_id(),
+        customer_id=customer_id,
         policy_no=payload.policy_no,
         garage_code=payload.garage_id,
         claim_type=payload.claim_type,

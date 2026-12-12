@@ -1,18 +1,18 @@
-// Customer app root component: router + layout + toast + demo identity.
+// Customer app root component: router + layout + toast + auth session.
 
 import { BrowserRouter } from 'react-router-dom'
 import AppRoutes from './routes/AppRoutes'
 import { ToastProvider } from './components/Toasts'
-import { DemoUserProvider } from './context/DemoUserContext'
+import { AuthProvider } from './context/AuthContext'
 
 export default function App() {
   return (
     <BrowserRouter>
-      <DemoUserProvider>
+      <AuthProvider>
         <ToastProvider>
           <AppRoutes />
         </ToastProvider>
-      </DemoUserProvider>
+      </AuthProvider>
     </BrowserRouter>
   )
 }

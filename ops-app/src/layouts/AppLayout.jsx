@@ -1,17 +1,19 @@
 // Ops shell: dark sidebar (drawer on mobile), topbar, content outlet.
 
 import { useEffect, useState } from 'react'
-import { NavLink, Outlet, useLocation } from 'react-router-dom'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, FileText, FileCheck2, Clock, AlertCircle, Wallet,
-  Download, UserRound, Bell, Menu, RotateCcw,
+  Download, UserRound, Bell, Menu, RotateCcw, LogOut, Zap,
 } from 'lucide-react'
 import { Modal } from '../components/ui'
 import { apiClient } from '../services/apiClient'
+import { useAuth } from '../context/AuthContext'
 
 const NAV = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/claims', label: 'Claims', icon: FileText },
+  { to: '/automation', label: 'Automation', icon: Zap },
   { to: '/verification', label: 'Verification', icon: FileCheck2 },
   { to: '/sla', label: 'SLA', icon: Clock },
   { to: '/risk-monitoring', label: 'Risk', icon: AlertCircle },
@@ -26,6 +28,13 @@ export default function AppLayout() {
   const [confirmReset, setConfirmReset] = useState(false)
   const [resetting, setResetting] = useState(false)
   const location = useLocation()
+  const { user, logout } = useAuth()
+  const navigate = useNavigate()
+
+  function handleSignOut() {
+    logout()
+    navigate('/login', { replace: true })
+  }
 
   // Close the mobile drawer on navigation.
   useEffect(() => { setDrawerOpen(false) }, [location.pathname])
@@ -80,7 +89,15 @@ export default function AppLayout() {
           </button>
           <h1>Claims operations</h1>
           <div className="topbar-actions">
-            <span className="badge badge-muted">demo mode — no auth yet</span>
+            {user && (
+              <>
+                <span className="badge badge-muted">{user.full_name} · {user.role}</span>
+                <button className="icon-btn" aria-label="Sign out" title="Sign out"
+                        onClick={handleSignOut}>
+                  <LogOut size={18} strokeWidth={2} />
+                </button>
+              </>
+            )}
           </div>
         </header>
         <Outlet />

@@ -1,16 +1,16 @@
-// Profile: identity comes from the demo identity (policy holder record —
-// read-only until the auth phase lands).
+// Profile: the signed-in account (real auth) plus the policy record.
 
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { UserRound, Info } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
+import { UserRound, Info, LogOut } from 'lucide-react'
 import { Spinner, ErrorNote, EmptyState } from '../components/ui'
 import { listPolicies } from '../services/policyService'
-import { useDemoIdentity } from '../context/DemoUserContext'
+import { useAuth } from '../context/AuthContext'
 import { formatDate } from '../utils/format'
 
 export default function ProfilePage() {
-  const { user, identities, select } = useDemoIdentity()
+  const { user, logout } = useAuth()
+  const navigate = useNavigate()
   const [policy, setPolicy] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -18,10 +18,10 @@ export default function ProfilePage() {
   useEffect(() => {
     if (!user) return undefined
     let cancelled = false
-    listPolicies({ userId: user.user_id })
+    listPolicies({ userId: user.id })
       .then((data) => {
         if (cancelled) return
-        // Show the policy relevant to the demo context, else the first one.
+        // Prefer the policy the user last interacted with, else the first one.
         const policyNo = localStorage.getItem('claimdesk:policy_no')
         setPolicy(data.policies.find((p) => p.policy_no === policyNo)
           ?? data.policies[0] ?? null)
@@ -30,6 +30,11 @@ export default function ProfilePage() {
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [user])
+
+  function handleSignOut() {
+    logout()
+    navigate('/login', { replace: true })
+  }
 
   return (
     <main className="page">
@@ -43,13 +48,31 @@ export default function ProfilePage() {
         </EmptyState>
       )}
 
+      {user && (
+        <section className="card">
+          <div className="vehicle-head">
+            <UserRound size={22} strokeWidth={2} aria-hidden="true" />
+            <h2>{user.full_name}</h2>
+          </div>
+          <dl className="detail-list">
+            <div><dt>Email</dt><dd>{user.email}</dd></div>
+            <div><dt>Role</dt><dd>{user.role}</dd></div>
+          </dl>
+          <div className="button-row">
+            <button className="btn btn-ghost" onClick={handleSignOut}>
+              <LogOut size={16} strokeWidth={2} aria-hidden="true" /> Sign out
+            </button>
+          </div>
+        </section>
+      )}
+
       {policy && (
         <>
           <div className="banner">
             <Info size={18} strokeWidth={2} aria-hidden="true" />
             <p>
-              Customer accounts aren&apos;t part of the backend yet, so the profile is read-only
-              and comes from your policy record.
+              Contact details come from your policy record and are read-only here —
+              reach <Link to="/support" className="text-link">Support</Link> to change them.
             </p>
           </div>
           <section className="card">
@@ -64,24 +87,6 @@ export default function ProfilePage() {
               <div><dt>Cover until</dt><dd>{formatDate(policy.end_date)}</dd></div>
             </dl>
           </section>
-
-          {identities.length > 1 && (
-            <section className="card">
-              <h2>Switch demo identity</h2>
-              <p className="hint">Each identity sees only their own policies and claims.</p>
-              <div className="button-row">
-                {identities.map((identity) => (
-                  <button
-                    key={identity.user_id}
-                    className={'btn ' + (identity.user_id === user?.user_id ? 'btn-secondary' : 'btn-ghost')}
-                    onClick={() => select(identity)}
-                  >
-                    {identity.name}
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
         </>
       )}
     </main>

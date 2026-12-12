@@ -23,3 +23,12 @@ export function listPolicies({ userId } = {}) {
     Array.isArray(data) ? { policies: data } : data,
   )
 }
+
+/**
+ * Add a vehicle: issue a new policy for the signed-in customer's car.
+ * @param {{reg_no, make_model, city?, idv_inr, zero_dep_addon?}} payload
+ * @returns {Promise<object>} the created policy
+ */
+export function addVehicle(payload) {
+  return apiClient.post('/api/policies', payload)
+}

@@ -16,6 +16,13 @@ from models.garage import Garage
 from models.notification import Notification
 from models.policy import Policy
 from models.user import User
+from models.automation import (
+    AutomationDecision,
+    AutomationRunState,
+    ClaimTriageResult,
+    PayoutCalculation,
+    SlaTracking,
+)
 
 __all__ = [
     "Claim",
@@ -28,4 +35,9 @@ __all__ = [
     "Notification",
     "Policy",
     "User",
+    "AutomationDecision",
+    "AutomationRunState",
+    "ClaimTriageResult",
+    "PayoutCalculation",
+    "SlaTracking",
 ]

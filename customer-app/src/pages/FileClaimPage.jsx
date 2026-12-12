@@ -13,7 +13,18 @@ import EstimateStep from '../features/claims/EstimateStep'
 import { createClaim } from '../services/claimService'
 import { listPolicies } from '../services/policyService'
 
-const STEPS = ['Your policy', 'What happened', 'Garage', 'Documents', 'Estimate']
+const STEPS_ALL = [
+  { key: 'policy', label: 'Your policy' },
+  { key: 'incident', label: 'What happened' },
+  { key: 'garage', label: 'Garage' },
+  { key: 'documents', label: 'Documents' },
+  { key: 'estimate', label: 'Estimate' },
+]
+
+// A theft has no repair, so no garage choice is needed — the step is removed
+// from the wizard entirely when the customer selects theft.
+const stepKeysFor = (claimType) =>
+  STEPS_ALL.filter((s) => s.key !== 'garage' || claimType !== 'theft')
 
 const EMPTY_FORM = {
   policy: null, // {policy_no, reg_no, holder_first_name, make_model, ...}
@@ -62,6 +73,12 @@ export default function FileClaimPage() {
       .catch(() => { /* fall back to the normal lookup step */ })
   }, [searchParams])
 
+  // Steps adapt to the claim type chosen in the incident step: theft skips
+  // the garage. `step` is an index into that (dynamic) list, so next/back
+  // always move to the actually-relevant step.
+  const steps = stepKeysFor(form.claimType)
+  const stepKey = steps[step]?.key
+
   const patchForm = (patch) => setForm((prev) => ({ ...prev, ...patch }))
 
   async function handleSubmit() {
@@ -70,7 +87,8 @@ export default function FileClaimPage() {
     try {
       const response = await createClaim({
         policy_no: form.policy.policy_no,
-        garage_id: form.garageId,
+        // Theft has no repair: no garage is chosen (or sent).
+        garage_id: form.claimType === 'theft' ? null : form.garageId,
         claim_type: form.claimType,
         incident_date: form.incidentDate,
         description: form.description,
@@ -113,7 +131,7 @@ export default function FileClaimPage() {
   return (
     <main className="page">
       <h1>File a claim</h1>
-      <Stepper steps={STEPS} current={step} />
+      <Stepper steps={steps.map((s) => s.label)} current={step} />
 
       {form.policy && step > 0 && (
         <p className="prefill-note hint">
@@ -121,38 +139,38 @@ export default function FileClaimPage() {
         </p>
       )}
 
-      {step === 0 && (
-        <PolicyStep form={form} patchForm={patchForm} onNext={() => setStep(1)} />
+      {stepKey === 'policy' && (
+        <PolicyStep form={form} patchForm={patchForm} onNext={() => setStep(step + 1)} />
       )}
-      {step === 1 && (
+      {stepKey === 'incident' && (
         <IncidentStep
           form={form}
           patchForm={patchForm}
-          onBack={() => setStep(0)}
-          onNext={() => setStep(2)}
+          onBack={() => setStep(step - 1)}
+          onNext={() => setStep(step + 1)}
         />
       )}
-      {step === 2 && (
+      {stepKey === 'garage' && (
         <GarageStep
           form={form}
           patchForm={patchForm}
-          onBack={() => setStep(1)}
-          onNext={() => setStep(3)}
+          onBack={() => setStep(step - 1)}
+          onNext={() => setStep(step + 1)}
         />
       )}
-      {step === 3 && (
+      {stepKey === 'documents' && (
         <DocumentsStep
           form={form}
           patchForm={patchForm}
-          onBack={() => setStep(2)}
-          onNext={() => setStep(4)}
+          onBack={() => setStep(step - 1)}
+          onNext={() => setStep(step + 1)}
         />
       )}
-      {step === 4 && (
+      {stepKey === 'estimate' && (
         <EstimateStep
           form={form}
           patchForm={patchForm}
-          onBack={() => setStep(3)}
+          onBack={() => setStep(step - 1)}
           submitting={submitting}
           submitError={submitError}
           onSubmit={handleSubmit}

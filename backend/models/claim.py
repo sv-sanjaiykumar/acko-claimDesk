@@ -19,8 +19,9 @@ class Claim(Base):
     policy_no: Mapped[str] = mapped_column(
         String(20), ForeignKey("policies.policy_no"), index=True, nullable=False
     )
-    garage_code: Mapped[str] = mapped_column(
-        String(20), ForeignKey("garages.garage_code"), index=True, nullable=False
+    # Nullable: theft claims involve no repair, so no garage is chosen.
+    garage_code: Mapped[str | None] = mapped_column(
+        String(20), ForeignKey("garages.garage_code"), index=True
     )
     # Set once users exist; a claim may be filed without an authenticated user.
     customer_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)

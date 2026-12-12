@@ -43,6 +43,12 @@ EXPECTED_TABLES = {
     "claim_events",
     "notifications",
     "event_outbox",
+    # Level 2 automation (migration e1a2b3c4d5f6)
+    "claim_triage_results",
+    "claim_automation_decisions",
+    "payout_calculations",
+    "sla_tracking",
+    "automation_run_state",
 }
 
 

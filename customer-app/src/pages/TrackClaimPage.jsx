@@ -453,7 +453,7 @@ export default function TrackClaimPage() {
                 <div><dt>Policy</dt><dd>{claim.policy_no}</dd></div>
                 <div><dt>Type</dt><dd>{claim.claim_type}</dd></div>
                 <div><dt>Incident date</dt><dd>{claim.incident_date}</dd></div>
-                <div><dt>Garage</dt><dd>{claim.garage.name} {claim.garage.is_network ? '(cashless)' : '(reimbursement)'}</dd></div>
+                <div><dt>Garage</dt><dd>{claim.garage ? `${claim.garage.name} ${claim.garage.is_network ? '(cashless)' : '(reimbursement)'}` : '— (theft claim: no repair garage)'}</dd></div>
                 <div><dt>Description</dt><dd>{claim.description}</dd></div>
                 <div><dt>Declarations</dt><dd>
                   {[claim.driver_had_valid_licence ? 'valid licence' : 'no valid licence',

@@ -24,6 +24,10 @@ from models.user import User
 
 SEED_DIR = Path(__file__).resolve().parent.parent / "seed_data"
 
+# Demo credentials for every seeded account (shown on the login screens).
+DEMO_PASSWORD = "demo1234"
+OPS_EMAIL = "ops@claimdesk.dev"
+
 
 def _load_json(name: str) -> dict:
     with open(SEED_DIR / name, encoding="utf-8") as f:
@@ -58,30 +62,48 @@ def load_seed_data(db: Session) -> int:
 
 
 def _demo_email(holder_name: str) -> str:
-    """Deterministic demo email for a policy holder."""
+    """Deterministic demo email for a policy holder (login-able)."""
     slug = "".join(ch for ch in holder_name.lower() if ch.isalpha())
-    return f"{slug}.demo@claimdesk.local"
+    return f"{slug}.demo@claimdesk.dev"
 
 
 def _load_users(db: Session) -> dict[str, User]:
-    """One customer user per distinct policy holder (no login yet)."""
+    """One customer user per distinct policy holder (seeded demo accounts).
+
+    All seeded accounts use the demo password below so reviewers can log in
+    as any holder; registration creates accounts with real hashed passwords.
+    """
+    from app.security import hash_password
+
     users: dict[str, User] = {}
     payload = _load_json("policies.json")
+    demo_hash = None  # hash once, reuse (hashing is intentionally slow)
     for p in payload["policies"]:
         name = p["holder_first_name"]
         if name in users:
             continue
         existing = db.scalar(select(User).where(User.full_name == name))
         if existing is None:
+            if demo_hash is None:
+                demo_hash = hash_password(DEMO_PASSWORD)
             existing = User(
                 full_name=name,
                 email=_demo_email(name),
-                hashed_password="!",  # placeholder — auth phase will replace
+                hashed_password=demo_hash,
                 role=UserRole.CUSTOMER,
                 is_active=True,
             )
             db.add(existing)
         users[name] = existing
+    # One ops account for the ops portal.
+    if db.scalar(select(User).where(User.role == UserRole.OPS)) is None:
+        db.add(User(
+            full_name="Ops Desk",
+            email=OPS_EMAIL,
+            hashed_password=demo_hash or hash_password(DEMO_PASSWORD),
+            role=UserRole.OPS,
+            is_active=True,
+        ))
     db.flush()
     return users
 

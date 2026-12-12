@@ -32,7 +32,8 @@ class ClaimCreate(BaseModel):
     """File a claim — same shape as the kit's claim objects."""
 
     policy_no: str = Field(min_length=1, max_length=20)
-    garage_id: str = Field(min_length=1, max_length=20)
+    # Optional: required for repairable claims, omitted for theft (no repair).
+    garage_id: str | None = Field(default=None, min_length=1, max_length=20)
     claim_type: ClaimType
     incident_date: date
     reported_at: datetime | None = None  # defaults to server "now" in the service layer
@@ -115,7 +116,7 @@ class ClaimResponse(BaseModel):
     commercial_use: bool
     cause: str | None = None
     policy_no: str
-    garage_id: str = Field(serialization_alias="garage_id", alias="garage_code")
+    garage_id: str | None = Field(default=None, serialization_alias="garage_id", alias="garage_code")
     estimated_repair_inr: int | None = None
     estimated_payable_inr: int | None = None
     missing_documents: list[str] = Field(default_factory=list)
@@ -125,7 +126,7 @@ class ClaimResponse(BaseModel):
     version: int = 1
 
     policy: PolicyResponse
-    garage: GarageResponse
+    garage: GarageResponse | None = None
     documents: list[DocumentResponse] = Field(default_factory=list)
     document_requirements: list[DocumentRequirementResponse] = Field(default_factory=list)
     photos: list[PhotoResponse] = Field(default_factory=list)
@@ -143,7 +144,7 @@ class ClaimListResponse(BaseModel):
     claim_type: ClaimType
     incident_date: date
     policy_no: str
-    garage_id: str = Field(serialization_alias="garage_id", alias="garage_code")
+    garage_id: str | None = Field(default=None, serialization_alias="garage_id", alias="garage_code")
     estimated_payable_inr: int | None = None
     status_updated_at: datetime
 

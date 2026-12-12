@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  FilePlus2, MapPin, FileText, Activity, CheckCircle2, Clock, Car,
+  MapPin, FileText, Activity, CheckCircle2, Clock, Car,
 } from 'lucide-react'
 import StatusBadge from '../components/StatusBadge'
 import { EmptyState, Spinner, StatCard, ErrorNote } from '../components/ui'
@@ -56,9 +56,6 @@ export default function DashboardPage() {
             </p>
           )}
         </div>
-        <Link to="/claims/new" className="btn btn-primary">
-          <FilePlus2 size={17} strokeWidth={2} /> File a claim
-        </Link>
       </div>
 
       <ErrorNote>{error}</ErrorNote>
@@ -92,8 +89,7 @@ export default function DashboardPage() {
             </div>
             {recent.length === 0 ? (
               <EmptyState icon={FileText} title="No claims yet">
-                <p>When something happens to your car, file a claim and track it here.</p>
-                <Link to="/claims/new" className="btn btn-primary">File your first claim</Link>
+                <p>When something happens to your car, file a claim from your policy page and track it here.</p>
               </EmptyState>
             ) : (
               <ul className="row-list">

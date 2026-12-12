@@ -1,8 +1,9 @@
 // Customer app shell: top header with navigation, mobile menu, shared main area.
 
 import { useState } from 'react'
-import { NavLink, Outlet, Link } from 'react-router-dom'
-import { Car, Menu, X, Bell, UserRound } from 'lucide-react'
+import { NavLink, Outlet, Link, useNavigate } from 'react-router-dom'
+import { Car, Menu, X, Bell, UserRound, LogOut } from 'lucide-react'
+import { useAuth } from '../context/AuthContext'
 
 const NAV_LINKS = [
   { to: '/dashboard', label: 'Dashboard' },
@@ -14,6 +15,13 @@ const NAV_LINKS = [
 
 export default function AppLayout() {
   const [menuOpen, setMenuOpen] = useState(false)
+  const { user, logout } = useAuth()
+  const navigate = useNavigate()
+
+  function handleSignOut() {
+    logout()
+    navigate('/login', { replace: true })
+  }
 
   return (
     <div className="app-shell">
@@ -44,6 +52,12 @@ export default function AppLayout() {
             <Link to="/profile" className="icon-btn" aria-label="Profile">
               <UserRound size={19} strokeWidth={2} />
             </Link>
+            {user && (
+              <button className="icon-btn" aria-label="Sign out" title={`Sign out ${user.full_name}`}
+                      onClick={handleSignOut}>
+                <LogOut size={19} strokeWidth={2} />
+              </button>
+            )}
             <button
               className="icon-btn menu-toggle"
               aria-label={menuOpen ? 'Close menu' : 'Open menu'}

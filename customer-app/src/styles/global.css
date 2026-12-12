@@ -289,11 +289,30 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--brand); bor
 @keyframes spin { to { transform: rotate(360deg); } }
 
 .banner {
-  display: flex; gap: 0.6rem; align-items: flex-start;
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
   background: #eaf1ff; border: 1px solid #c7d9fe; color: #1e40af;
   border-radius: 10px; padding: 0.75rem 0.9rem; margin: 0.6rem 0 1rem; font-size: 0.92rem;
 }
+
+/* Error variant used on the auth screens. */
+.banner-error {
+  background: #fdecec;
+  border: 1px solid #f3c2c2;
+  color: #9c2626;
+}
 .banner .hint { color: inherit; opacity: 0.8; }
+
+/* Add-vehicle form */
+.add-vehicle-card { margin: 0 0 1.2rem; }
+.add-vehicle-card h2 { margin-top: 0; }
+.field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.9rem; }
+.check-field {
+  display: flex; gap: 0.5rem; align-items: center;
+  font-size: 0.92rem; color: var(--text-2);
+}
+.check-field input { width: auto; }
 
 .stat-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.7rem; margin-bottom: 1rem; }
 .stat-card {

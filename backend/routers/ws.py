@@ -1,16 +1,15 @@
 """WebSocket endpoint — live claim updates for both portals.
 
-GET ws://localhost:8000/ws/claims/{claim_id}?viewer=customer|ops
+GET ws://host/ws/claims/{claim_id}?token=<JWT>
 
-Authorization reality check: the backend has no login/token system yet (the
-`users` table exists but no auth endpoints). Until that phase lands:
-- the claim must exist (unknown claim -> 4404 close),
-- `viewer=customer` connections receive ONLY events with audience
-  "all"/"customer" — ops-internal events are filtered at send time,
-- `viewer=ops` receives everything for the claim.
-
-When token auth arrives, the viewer identity comes from the validated token
-and customer connections are additionally scoped to claims they own.
+Authorization:
+- the token is REQUIRED and validated before the socket is accepted
+  (unknown/expired token -> 4401 close before any data flows),
+- the viewer's role comes from the token, not from a client-declared query
+  param: customers can never claim to be ops,
+- customer connections receive only events for claims on their OWN policies
+  (4403 otherwise) and only audience "all"/"customer" events,
+- ops connections receive all audiences for any claim.
 """
 
 import asyncio
@@ -21,26 +20,48 @@ from sqlalchemy import select
 
 from app import ws_hub
 from app.database import SessionLocal
-from repositories.claim_repository import ClaimRepository
+from app.security import decode_token
+from models.claim import Claim
+from models.policy import Policy
 from services import sync_service
 
 router = APIRouter()
+
+
+def _authorize(db, claim_id: str, token: str | None) -> tuple[Claim | None, str | None, str]:
+    """Check token + claim + ownership. Returns (claim, role, error_code)."""
+    payload = decode_token(token) if token else None
+    if payload is None or payload.get("sub") is None:
+        return None, None, "4401"
+    role = payload.get("role")
+    claim = db.scalar(select(Claim).where(Claim.public_id == claim_id))
+    if claim is None:
+        return None, role, "4404"
+    if role == "customer":
+        owner_id = db.scalar(select(Policy.user_id).where(Policy.policy_no == claim.policy_no))
+        if owner_id != int(payload["sub"]):
+            return claim, role, "4403"
+    return claim, role, None
 
 
 @router.websocket("/ws/claims/{claim_id}")
 async def claim_events_socket(
     websocket: WebSocket,
     claim_id: str,
-    viewer: str = Query(default="customer"),
+    token: str = Query(default=""),
 ):
     db = SessionLocal()
     try:
-        claim = ClaimRepository(db).get_by_public_id(claim_id)
-        if claim is None:
-            await websocket.close(code=4404)
+        claim, role, error = _authorize(db, claim_id, token)
+        if error is not None:
+            await websocket.close(code=int(error))
             return
     finally:
         db.close()
+
+    # Customers never receive ops-internal events: the socket's send loop
+    # drops them at send time rather than hiding them client-side.
+    allowed = ("all", "customer") if role == "customer" else ("all", "customer", "ops")
 
     await websocket.accept()
     queue = await ws_hub.hub.subscribe(claim_id)
@@ -52,16 +73,15 @@ async def claim_events_socket(
         await websocket.send_text(json.dumps({
             "event_type": "connected",
             "claim_id": claim_id,
-            "viewer": viewer,
+            "viewer": role,
         }))
     except Exception:
         pass
 
-    sender = asyncio.create_task(ws_hub.send_loop(websocket, queue))
+    sender = asyncio.create_task(ws_hub.send_loop(websocket, queue, allowed))
     receiver = asyncio.create_task(ws_hub.receive_loop(websocket))
     try:
-        done, pending = await asyncio.wait({sender, receiver},
-                                           return_when=asyncio.FIRST_COMPLETED)
+        await asyncio.wait({sender, receiver}, return_when=asyncio.FIRST_COMPLETED)
     finally:
         sender.cancel()
         receiver.cancel()

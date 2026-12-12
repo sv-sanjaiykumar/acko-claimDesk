@@ -3,7 +3,7 @@
 Small focused repositories: only database access, no business rules.
 """
 
-from sqlalchemy import select
+from sqlalchemy import Integer, cast, func, select
 from sqlalchemy.orm import Session
 
 from models.garage import Garage
@@ -31,6 +31,23 @@ class PolicyRepository:
         if user_id is not None:
             stmt = stmt.where(Policy.user_id == user_id)
         return list(self.db.scalars(stmt))
+
+    def reg_no_exists(self, reg_no: str) -> bool:
+        """A vehicle registration can only be insured once."""
+        return self.db.scalar(
+            select(func.count()).select_from(Policy).where(Policy.reg_no == reg_no)
+        ) > 0
+
+    def next_policy_no(self) -> str:
+        """Generate the next MP-1xxx number, continuing past seeded policies."""
+        max_suffix = self.db.scalar(
+            select(func.max(cast(func.substring(Policy.policy_no, 4), Integer)))
+        )
+        return f"MP-{(max_suffix or 1000) + 1}"
+
+    def add(self, policy: Policy) -> Policy:
+        self.db.add(policy)
+        return policy
 
 
 class GarageRepository:

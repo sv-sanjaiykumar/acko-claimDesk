@@ -3,6 +3,7 @@
 // receives all audiences (including customer-submitted events).
 
 import { useEffect, useRef } from 'react'
+import { readStoredToken } from '../services/apiClient'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'
 const WS_BASE = API_BASE.replace(/^http/, 'ws')
@@ -23,7 +24,9 @@ export function useClaimSocket({ claimId, viewer = 'ops', onEvent, onReconnected
 
     function connect() {
       if (cancelled) return
-      const url = `${WS_BASE}/ws/claims/${encodeURIComponent(claimId)}?viewer=${viewer}`
+      // Auth: JWT as a query param (browsers can't set headers on WS).
+      const token = readStoredToken()
+      const url = `${WS_BASE}/ws/claims/${encodeURIComponent(claimId)}?viewer=${viewer}&token=${encodeURIComponent(token)}`
       socket = new WebSocket(url)
 
       socket.onopen = () => {

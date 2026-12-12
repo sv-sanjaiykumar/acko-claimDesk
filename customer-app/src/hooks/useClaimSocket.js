@@ -16,6 +16,7 @@
 //                         assume it did)
 
 import { useEffect, useRef } from 'react'
+import { readStoredToken } from '../services/apiClient'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'
 const WS_BASE = API_BASE.replace(/^http/, 'ws')
@@ -39,7 +40,10 @@ export function useClaimSocket({ claimId, viewer = 'customer', onEvent, onReconn
 
     function connect() {
       if (cancelled) return
-      const url = `${WS_BASE}/ws/claims/${encodeURIComponent(claimId)}?viewer=${viewer}`
+      // Auth: the JWT rides along as a query param — browsers cannot set
+      // headers on WebSocket handshakes. Server rejects invalid tokens.
+      const token = readStoredToken()
+      const url = `${WS_BASE}/ws/claims/${encodeURIComponent(claimId)}?viewer=${viewer}&token=${encodeURIComponent(token)}`
       socket = new WebSocket(url)
 
       socket.onopen = () => {

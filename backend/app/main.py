@@ -13,7 +13,8 @@ from sqlalchemy import text
 
 from app.config import get_settings
 from app.database import get_db
-from routers import admin, claims, documents, garages, notifications, policies, ws
+from app.jobs import start_jobs, stop_jobs
+from routers import admin, auth, automation, claims, documents, garages, notifications, policies, ws
 from services.seed_service import ensure_seeded
 
 settings = get_settings()
@@ -33,17 +34,31 @@ app.mount("/uploads", StaticFiles(directory=settings.upload_dir), name="uploads"
 
 app.include_router(policies.router)
 app.include_router(garages.router)
+app.include_router(auth.router)
 app.include_router(claims.router)
 app.include_router(documents.router)
 app.include_router(notifications.router)
+app.include_router(automation.router)
 app.include_router(ws.router)
 app.include_router(admin.router)
+
+_sla_job_task = None
 
 
 @app.on_event("startup")
 def seed_on_first_boot() -> None:
     """Load the seed data the first time the app runs against an empty database."""
+    global _sla_job_task
     ensure_seeded()
+    # Level 2: background SLA monitor (idempotent, safe to overlap).
+    _sla_job_task = start_jobs()
+
+
+@app.on_event("shutdown")
+def stop_background_jobs() -> None:
+    global _sla_job_task
+    stop_jobs(_sla_job_task)
+    _sla_job_task = None
 
 
 @app.get("/")

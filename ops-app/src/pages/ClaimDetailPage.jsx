@@ -6,6 +6,7 @@ import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, Eye, ShieldCheck, ShieldX, StickyNote, Loader2, FileQuestion } from 'lucide-react'
 import { StatusBadge, Spinner, EmptyState, ModalWithAction } from '../components/ui'
 import { useToasts } from '../components/Toasts'
+import AutomationAssessment from '../components/AutomationAssessment'
 import useClaimSocket from '../hooks/useClaimSocket'
 import {
   getClaim, updateClaimStatus, addClaimNote, verifyDocument, fileAbsoluteUrl,
@@ -228,7 +229,8 @@ export default function ClaimDetailPage() {
 
       {/* Tabs */}
       <div className="tab-row" role="tablist">
-        {[['overview', 'Overview'], ['documents', `Documents (${documents.length})`], ['activity', `Activity (${events.length})`]].map(([key, label]) => (
+        {[['overview', 'Overview'], ['documents', `Documents (${documents.length})`],
+          ['automation', 'Automation'], ['activity', `Activity (${events.length})`]].map(([key, label]) => (
           <button key={key} role="tab" aria-selected={tab === key}
             className={'tab' + (tab === key ? ' active' : '')} onClick={() => setTab(key)}>
             {label}
@@ -295,7 +297,7 @@ export default function ClaimDetailPage() {
               <div className="kv"><dt>IDV</dt><dd>{formatINR(claim.policy.idv_inr)}</dd></div>
               <div className="kv"><dt>Zero-dep add-on</dt><dd>{claim.policy.zero_dep_addon ? 'Yes' : 'No'}</dd></div>
               <div className="kv"><dt>NCB</dt><dd>{claim.policy.ncb_percent}%</dd></div>
-              <div className="kv"><dt>Garage</dt><dd>{claim.garage.name} ({claim.garage.is_network ? 'network — cashless' : 'non-network — reimbursement'})</dd></div>
+              <div className="kv"><dt>Garage</dt><dd>{claim.garage ? `${claim.garage.name} (${claim.garage.is_network ? 'network — cashless' : 'non-network — reimbursement'})` : '— (theft claim: no garage)'}</dd></div>
             </dl>
           </div>
 
@@ -363,6 +365,10 @@ export default function ClaimDetailPage() {
             ))}
           </div>
         </>
+      )}
+
+      {tab === 'automation' && (
+        <AutomationAssessment claim={claim} onActionDone={load} />
       )}
 
       {tab === 'activity' && (

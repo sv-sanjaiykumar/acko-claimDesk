@@ -1,6 +1,8 @@
 """Claim endpoints — filing (customer) and reading (both apps).
 
-Status changes, notes and SLA operations arrive with the ops app / Level 2.
+All routes require a bearer token. Customers are scoped to their own
+policies' claims; ops staff see the whole queue. Ops-only actions (status,
+notes, document requests) are guarded by role.
 """
 
 from datetime import datetime, timezone
@@ -8,10 +10,12 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile
 from sqlalchemy.orm import Session
 
+from app.auth_deps import authorize_claim_access, get_current_user, require_ops
 from app.config import get_settings
 from app.dependencies import get_db
 from constants.enums import ClaimStatus, ClaimType, DocumentType
 from constants.playbook import missing_documents_for, required_documents_for
+from models.user import User
 from repositories.claim_repository import ClaimRepository
 from routers.uploads import DOCUMENT_MIME_TYPES, save_upload
 from schemas.claim_schema import (
@@ -26,18 +30,28 @@ from schemas.claim_schema import (
     ClaimUpdate,
     DocumentRequestCreate,
 )
-from services import claim_service
+from services import automation_pipeline, claim_service
 
 router = APIRouter(prefix="/api/claims", tags=["claims"])
 
 
 @router.post("", response_model=ClaimCreatedResponse, status_code=201)
-def create_claim(payload: ClaimCreate, db: Session = Depends(get_db)) -> ClaimCreatedResponse:
-    """File a new claim (customer app, final step of the wizard)."""
+def create_claim(payload: ClaimCreate, db: Session = Depends(get_db),
+                 user: User = Depends(get_current_user)) -> ClaimCreatedResponse:
+    """File a new claim (customer app, final step of the wizard).
+
+    The automation pipeline runs right after the Level 1 filing: first
+    triage, customer/ops notifications, SLA clock — and an auto fast-track
+    attempt (a fresh filing has unverified documents, so it normally routes
+    to review; approval happens once docs are verified).
+    """
+    if user.role != "customer":
+        raise HTTPException(status_code=403, detail="Only customers file claims")
     try:
-        claim = claim_service.create_claim(db, payload)
+        claim = claim_service.create_claim(db, payload, customer_id=user.id)
     except claim_service.UnknownReferenceError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    automation_pipeline.on_claim_filed(db, claim)
 
     missing = [d.value for d in missing_documents_for(payload.claim_type,
                                                       payload.documents_submitted)]
@@ -58,15 +72,20 @@ def list_claims(
     status: ClaimStatus | None = None,
     claim_type: ClaimType | None = None,
     policy_no: str | None = None,
-    user_id: int | None = Query(default=None, description="Scope to one customer's claims"),
+    user_id: int | None = Query(default=None, description="Scope to one customer's claims (ops only)"),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ) -> ClaimListEnvelope:
-    """Claim list with filters (queue for ops, "my claims" for customers)."""
+    """Claim list with filters. Customers always see only their own claims;
+    ops sees the whole queue (and may scope with ?user_id=)."""
+    effective_user_id = user_id
+    if user.role == "customer":
+        effective_user_id = user.id  # server-enforced scope, ignoring the param
     claims, total = ClaimRepository(db).list(
         status=status, claim_type=claim_type, policy_no=policy_no,
-        user_id=user_id, limit=limit, offset=offset,
+        user_id=effective_user_id, limit=limit, offset=offset,
     )
     return ClaimListEnvelope(
         claims=[ClaimListResponse.model_validate(c) for c in claims],
@@ -75,11 +94,11 @@ def list_claims(
 
 
 @router.get("/{claim_id}", response_model=ClaimResponse)
-def get_claim(claim_id: str, db: Session = Depends(get_db)) -> ClaimResponse:
+def get_claim(claim_id: str, db: Session = Depends(get_db),
+              user: User = Depends(get_current_user)) -> ClaimResponse:
     """Full claim detail: policy, garage, documents, photos, estimate, history."""
-    claim = ClaimRepository(db).get_by_public_id(claim_id)
-    if claim is None:
-        raise HTTPException(status_code=404, detail=f"Claim {claim_id} not found")
+    claim = _get_claim_or_404(db, claim_id)
+    authorize_claim_access(claim, user)
 
     data = ClaimResponse.model_validate(claim)
     data.missing_documents = [
@@ -93,9 +112,11 @@ def update_claim(
     claim_id: str,
     payload: ClaimUpdate,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ) -> ClaimResponse:
     """Apply customer edits (description, garage, declarations) to a claim."""
     claim = _get_claim_or_404(db, claim_id)
+    authorize_claim_access(claim, user)
     try:
         claim_service.update_claim(db, claim, payload)
     except claim_service.UnknownReferenceError as exc:
@@ -115,6 +136,7 @@ def update_claim_status(
     claim_id: str,
     payload: ClaimStatusUpdate,
     db: Session = Depends(get_db),
+    _ops: User = Depends(require_ops),
 ) -> ClaimResponse:
     """Ops action: move a claim to a new status (audit-noted)."""
     claim = _get_claim_or_404(db, claim_id)
@@ -123,6 +145,7 @@ def update_claim_status(
                                           expected_version=payload.expected_version)
     except claim_service.VersionConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    automation_pipeline.on_status_changed(db, claim)
 
     data = ClaimResponse.model_validate(claim)
     data.missing_documents = [
@@ -136,6 +159,7 @@ def add_claim_note(
     claim_id: str,
     payload: ClaimNoteCreate,
     db: Session = Depends(get_db),
+    _ops: User = Depends(require_ops),
 ) -> ClaimResponse:
     """Ops action: append a note to the claim's audit trail."""
     claim = _get_claim_or_404(db, claim_id)
@@ -153,13 +177,16 @@ def add_estimate_lines(
     claim_id: str,
     payload: ClaimEstimateUpdate,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ) -> ClaimResponse:
     """Customer action: add repair estimate details after filing."""
     claim = _get_claim_or_404(db, claim_id)
+    authorize_claim_access(claim, user)
     try:
         claim_service.add_estimate_lines(db, claim, payload.estimate)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    automation_pipeline.on_estimate_updated(db, claim)
 
     data = ClaimResponse.model_validate(claim)
     data.missing_documents = [
@@ -173,6 +200,7 @@ def request_document(
     claim_id: str,
     payload: DocumentRequestCreate,
     db: Session = Depends(get_db),
+    _ops: User = Depends(require_ops),
 ) -> ClaimResponse:
     """Ops action: request an additional document from the customer.
 
@@ -194,9 +222,11 @@ async def upload_photo(
     claim_id: str,
     file: UploadFile,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ) -> dict:
     """Upload a damage photo for a claim (customer app)."""
     claim = _get_claim_or_404(db, claim_id)
+    authorize_claim_access(claim, user)
 
     settings = get_settings()
     stored_name, file_size = await save_upload(file, claim.public_id, settings.upload_dir,
@@ -217,12 +247,14 @@ async def upload_document(
     doc_type: str = Form(...),
     file: UploadFile = ...,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ) -> dict:
     """Upload a required document for a claim AFTER filing (customer app).
 
     Used when the customer didn't have e.g. the repair estimate at filing time.
     """
     claim = _get_claim_or_404(db, claim_id)
+    authorize_claim_access(claim, user)
 
     try:
         document_type = DocumentType(doc_type.lower())

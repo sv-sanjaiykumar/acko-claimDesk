@@ -5,11 +5,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.auth_deps import authorize_claim_access, get_current_user, require_ops
 from app.dependencies import get_db
 from constants.enums import DocumentVerificationStatus
 from models.claim_document import ClaimDocument
+from models.user import User
 from schemas.document_schema import DocumentResponse
-from services import claim_service
+from services import automation_pipeline, claim_service
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 
@@ -38,6 +40,7 @@ def list_documents(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
+    _ops: User = Depends(require_ops),
 ) -> DocumentQueueEnvelope:
     """Documents across all claims, filterable by verification status."""
     base = (
@@ -65,6 +68,7 @@ def verify_document(
     document_id: int,
     payload: DocumentVerificationRequest,
     db: Session = Depends(get_db),
+    _ops: User = Depends(require_ops),
 ) -> DocumentResponse:
     """Verify or reject a document (ops). The customer sees the outcome."""
     try:
@@ -73,4 +77,7 @@ def verify_document(
         )
     except claim_service.UnknownReferenceError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    # Re-triage after the verification; the pipeline auto-fast-tracks the
+    # claim when every mandatory rule now passes (straightforward claims).
+    automation_pipeline.on_document_verified(db, document.claim)
     return DocumentResponse.model_validate(document)

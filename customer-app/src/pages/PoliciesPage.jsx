@@ -1,6 +1,6 @@
-// My Policies: only the current demo customer's policies, never the whole
-// dataset. Includes the identity switcher (no login yet — choose which
-// seeded customer you are viewing as) and per-policy "file another claim".
+// My Policies: only the signed-in customer's policies, never the whole
+// dataset. The backend scopes by the bearer token; per-policy
+// "file another claim" links into the pre-filled wizard.
 
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -11,15 +11,14 @@ import { listPolicies } from '../services/policyService'
 import { formatDate, formatINR } from '../utils/format'
 
 export default function PoliciesPage() {
-  const { user, identities, ready, select } = useDemoIdentity()
+  const { user, ready } = useDemoIdentity()
   const [policies, setPolicies] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
-  // Refetch whenever the viewing identity changes — this page shows one
-  // customer's policies, scoped by the backend (?user_id=).
+  // Refetch on sign-in changes — the backend scopes to the token's account.
   useEffect(() => {
-    if (!user) return undefined // identity still bootstrapping
+    if (!user) return undefined // session still loading
     let cancelled = false
     setLoading(true)
     setError('')
@@ -38,43 +37,20 @@ export default function PoliciesPage() {
         file any number of claims on a policy — one per incident.
       </p>
 
-      {identities.length > 0 && (
-        <div className="identity-bar card">
-          <CircleUserRound size={18} aria-hidden="true" />
-          <label>
-            <span className="hint">Viewing as</span>
-            <select
-              value={user?.user_id ?? ''}
-              onChange={(e) => {
-                const next = identities.find((o) => o.user_id === Number(e.target.value))
-                if (next) select(next)
-              }}
-            >
-              {identities.map((identity) => (
-                <option key={identity.user_id} value={identity.user_id}>
-                  {identity.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <span className="hint">Demo mode: switch customer to see their data.</span>
-        </div>
-      )}
-
       <ErrorNote>{error}</ErrorNote>
       {loading && <Spinner />}
 
       {!loading && ready && !user && (
-        <EmptyState icon={CircleUserRound} title="No identity selected" />
+        <EmptyState icon={CircleUserRound} title="Not signed in" />
       )}
 
       {!loading && user && policies.length === 0 && (
-        <EmptyState icon={ScrollText} title="No policies for this customer">
-          <p>Switch the demo identity above or reset the demo data.</p>
+        <EmptyState icon={ScrollText} title="No policies on this account">
+          <p>Policies you hold will appear here once issued.</p>
         </EmptyState>
       )}
 
-      {policies.map((policy) => (
+      {!loading && policies.map((policy) => (
         <section key={policy.policy_no} className="card">
           <div className="section-head">
             <h2>{policy.policy_no}</h2>

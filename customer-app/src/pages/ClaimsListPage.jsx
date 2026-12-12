@@ -53,7 +53,6 @@ export default function ClaimsListPage() {
     <main className="page">
       <div className="page-head">
         <h1>My claims</h1>
-        <Link to="/claims/new" className="btn btn-primary">File a claim</Link>
       </div>
 
       <div className="filter-bar">
